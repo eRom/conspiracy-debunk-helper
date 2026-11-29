@@ -192,6 +192,9 @@ export class Orchestrator {
   private queueChain: Promise<void> = Promise.resolve();
   // Relectures des compteurs du site en cours : lancées sans attente, suivies pour que whenIdle() puisse les attendre.
   private readonly siteRefreshes = new Set<Promise<void>>();
+  // Ordre des lectures de /api/etat : une lecture lente et plus ancienne ne doit pas écraser une lecture plus récente.
+  private siteReadSeq = 0;
+  private siteAppliedSeq = 0;
 
   constructor(private readonly deps: OrchestratorDeps) {}
 
@@ -502,7 +505,7 @@ export class Orchestrator {
     return next;
   }
 
-  /** Résolu quand le dépôt en cours (s'il y en a un) est terminé. */
+  /** Résolu quand le dépôt en cours (s'il y en a un) et les relectures des compteurs du site sont terminés. */
   async whenIdle(): Promise<void> {
     while (this.worker || this.siteRefreshes.size > 0) await (this.worker ?? Promise.all([...this.siteRefreshes]));
   }
@@ -899,11 +902,7 @@ export class Orchestrator {
 
   /** Relit l'état du site et les publications ; ne lève jamais à cause du site. */
   async refreshPublished(): Promise<void> {
-    try {
-      this.site = await fetchSiteState(this.deps.fetchImpl);
-    } catch {
-      this.site = null;
-    }
+    await this.readSite();
     try {
       const items = await fetchPublished(this.deps.fetchImpl);
       this.publishedUrls = new Set(items.map((i) => i.url));
@@ -926,14 +925,29 @@ export class Orchestrator {
     this.emitSnapshot();
   }
 
+  /**
+   * Une lecture de /api/etat : le résultat n'est retenu que si aucune lecture lancée plus tard n'a déjà été retenue.
+   * Ne lève jamais ; en cas d'échec la dernière valeur connue reste. Rend vrai si le résultat a été retenu.
+   */
+  private async readSite(): Promise<boolean> {
+    const seq = ++this.siteReadSeq;
+    try {
+      const site = await fetchSiteState(this.deps.fetchImpl);
+      if (seq < this.siteAppliedSeq) return false;
+      this.siteAppliedSeq = seq;
+      this.site = site;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /** Relit les compteurs du site sans attendre ni lever ; en cas d'échec, la dernière valeur connue reste affichée. */
   private refreshSiteSoon(): void {
-    const refresh: Promise<void> = fetchSiteState(this.deps.fetchImpl)
-      .then((site) => {
-        this.site = site;
-        this.emitSnapshot();
+    const refresh: Promise<void> = this.readSite()
+      .then((applied) => {
+        if (applied) this.emitSnapshot();
       })
-      .catch(() => {})
       .finally(() => {
         this.siteRefreshes.delete(refresh);
       });

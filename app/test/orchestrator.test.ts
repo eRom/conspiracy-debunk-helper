@@ -50,6 +50,8 @@ async function setup(settings?: { auditRetries?: number; auditRetryDelayMs?: num
     published: [] as Array<{ titre: string; url: string; date_publication: string; contributeur: string }>,
     siteDown: false,
     etat: { total: 1381, deposes: 58, restants: 1323 },
+    // Réponses /api/etat à rendre dans l'ordre des appels, avant `etat` : permet de les résoudre dans l'ordre voulu.
+    etatReplies: [] as Array<Promise<{ total: number; deposes: number; restants: number }>>,
     templateDown: false,
     launched: [] as Launched[],
     alive: new Set<number>(),
@@ -68,7 +70,8 @@ async function setup(settings?: { auditRetries?: number; auditRetryDelayMs?: num
     if (url.includes("/api/tirage")) return Response.json(ctx.nextDraw);
     if (url.includes("/api/etat")) {
       if (ctx.siteDown) return new Response("down", { status: 503 });
-      return Response.json(ctx.etat);
+      const queued = ctx.etatReplies.shift();
+      return Response.json(queued ? await queued : ctx.etat);
     }
     if (url.includes("/api/publies")) {
       if (ctx.siteDown) return new Response("down", { status: 503 });
@@ -432,13 +435,17 @@ describe("orchestrator", () => {
     expect(ctx.orch.verificationPath(run.slug)).toBe(join(ctx.root, "articles", run.slug, "VERIFICATION.md"));
   });
 
-  test("site failures never throw and leave site null", async () => {
+  test("site failures never throw and refreshPublished keeps the previous counters", async () => {
     const ctx = await setup();
-    await ctx.orch.refreshPublished();
-    expect(ctx.orch.snapshot().site).not.toBeNull();
     ctx.siteDown = true;
     await ctx.orch.refreshPublished();
     expect(ctx.orch.snapshot().site).toBeNull();
+    ctx.siteDown = false;
+    await ctx.orch.refreshPublished();
+    expect(ctx.orch.snapshot().site).toEqual({ total: 1381, deposes: 58, restants: 1323 });
+    ctx.siteDown = true;
+    await ctx.orch.refreshPublished();
+    expect(ctx.orch.snapshot().site).toEqual({ total: 1381, deposes: 58, restants: 1323 });
     await ctx.orch.tick();
   });
 
@@ -1436,6 +1443,26 @@ describe("site counters follow deposits and draws", () => {
     await ctx.orch.draw();
     await ctx.orch.whenIdle();
     expect(latestSite(ctx)).toEqual({ total: 1381, deposes: 61, restants: 1320 });
+  });
+
+  test("two draws whose /api/etat answers arrive in reverse order keep the newer counters", async () => {
+    const ctx = await setup();
+    type Etat = { total: number; deposes: number; restants: number };
+    const defer = () => {
+      let resolve!: (value: Etat) => void;
+      const promise = new Promise<Etat>((r) => (resolve = r));
+      return { promise, resolve };
+    };
+    const first = defer();
+    const second = defer();
+    ctx.etatReplies = [first.promise, second.promise];
+    await ctx.orch.draw();
+    await ctx.orch.draw();
+    second.resolve({ total: 1381, deposes: 62, restants: 1319 });
+    first.resolve({ total: 1381, deposes: 61, restants: 1320 });
+    await ctx.orch.whenIdle();
+    expect(ctx.orch.snapshot().site).toEqual({ total: 1381, deposes: 62, restants: 1319 });
+    expect(latestSite(ctx)).toEqual({ total: 1381, deposes: 62, restants: 1319 });
   });
 
   test("a failing /api/etat keeps the previous counters", async () => {

@@ -158,6 +158,8 @@ const depotCancel = byId("depot-cancel") as HTMLButtonElement;
 const depotSave = byId("depot-save") as HTMLButtonElement;
 let depotSlug = "";
 let depotBusy = false;
+// Numéro de l'envoi en cours : une réponse tardive n'agit que si le dialogue est resté ouvert pour ce même envoi.
+let depotSubmission = 0;
 
 const depotValue = () => depotInput.value.trim();
 
@@ -174,6 +176,7 @@ function showDepotError(message: string | null): void {
 function openDepotDialog(slug: string, title: string): void {
   depotSlug = slug;
   depotBusy = false;
+  depotSubmission++;
   depotInput.value = "";
   byId("depot-article").textContent = title;
   showDepotError(null);
@@ -185,17 +188,29 @@ function openDepotDialog(slug: string, title: string): void {
 async function submitDepotId(): Promise<void> {
   if (depotBusy || !DEPOT_ID_PATTERN.test(depotValue())) return;
   depotBusy = true;
+  const submission = ++depotSubmission;
+  const slug = depotSlug;
   showDepotError(null);
   syncDepotDialog();
-  const { error } = await post("/api/runs/" + encodeURIComponent(depotSlug) + "/depot-id", { depotId: depotValue() });
-  depotBusy = false;
-  if (error === null) {
-    depotDialog.close(); // la ligne se met à jour par l'instantané en direct
+  const { error } = await post("/api/runs/" + encodeURIComponent(slug) + "/depot-id", { depotId: depotValue() });
+  // Si le dialogue a été rouvert entre-temps (autre ligne), l'état partagé n'est plus le nôtre : on n'y touche pas.
+  const current = submission === depotSubmission;
+  if (current) depotBusy = false;
+  if (current && depotDialog.open) {
+    if (error === null) {
+      depotDialog.close(); // la ligne se met à jour par l'instantané en direct
+      return;
+    }
+    showDepotError(error); // la valeur saisie reste en place
+    syncDepotDialog();
+    depotInput.focus();
     return;
   }
-  showDepotError(error); // la valeur saisie reste en place
-  syncDepotDialog();
-  depotInput.focus();
+  // Dialogue fermé pendant l'envoi (double Échap) : un échec ne doit pas se perdre dans un dialogue fermé.
+  if (error !== null) {
+    state.notice = "Numéro de dépôt non enregistré : " + error;
+    render();
+  }
 }
 
 depotInput.addEventListener("input", () => {

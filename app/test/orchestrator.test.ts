@@ -607,10 +607,13 @@ describe("orchestrator", () => {
     await ctx.orch.tick();
     await ctx.orch.whenIdle();
     expect(ctx.deposits).toHaveLength(1); // un seul dépôt, jamais deux à la fois
+    // L'ordre de départ suit la fin des audits : on identifie le run refusé par le dépôt enregistré, pas par l'ordre de lancement.
+    const refusedSlug = ctx.deposits[0]!.run.slug;
+    const waiting = [first, second].find((run) => run.slug !== refusedSlug)!;
     expect(ctx.orch.snapshot().queuePaused).toBe(true);
-    expect(runOf(ctx, first.slug).status).toBe("deposit_refused");
-    expect(runOf(ctx, first.slug).siteMessage).toBe("captcha refusé");
-    expect(runOf(ctx, second.slug).status).toBe("deposit_queued");
+    expect(runOf(ctx, refusedSlug).status).toBe("deposit_refused");
+    expect(runOf(ctx, refusedSlug).siteMessage).toBe("captcha refusé");
+    expect(runOf(ctx, waiting.slug).status).toBe("deposit_queued");
     expect(await depotText(ctx)).not.toContain("feed0002");
 
     await ctx.orch.tick();
@@ -620,8 +623,8 @@ describe("orchestrator", () => {
     await ctx.orch.resumeQueue();
     await ctx.orch.whenIdle();
     expect(ctx.deposits).toHaveLength(2);
-    expect(ctx.deposits[1].run.slug).toBe(second.slug);
-    expect(runOf(ctx, second.slug).status).toBe("deposited");
+    expect(ctx.deposits[1]!.run.slug).toBe(waiting.slug);
+    expect(runOf(ctx, waiting.slug).status).toBe("deposited");
     expect(ctx.orch.snapshot().queuePaused).toBe(false);
   });
 
@@ -949,16 +952,19 @@ describe("orchestrator", () => {
     };
     await ctx.orch.tick();
     await ctx.orch.whenIdle();
-    expect(ctx.deposits.map((d) => d.run.slug)).toEqual([b.slug, z.slug]);
+    // L'ordre de départ suit la fin des audits : les rôles se lisent dans les dépôts enregistrés, pas dans l'ordre de lancement.
+    const [failedSlug, refusedSlug] = ctx.deposits.map((d) => d.run.slug) as [string, string];
+    expect(ctx.deposits).toHaveLength(2);
+    const waitingSlug = [b, z, a].map((run) => run.slug).find((slug) => slug !== failedSlug && slug !== refusedSlug)!;
     expect(ctx.orch.snapshot().queuePaused).toBe(true);
-    expect(runOf(ctx, a.slug).status).toBe("deposit_queued");
+    expect(runOf(ctx, waitingSlug).status).toBe("deposit_queued");
 
-    await ctx.orch.retryDeposit(b.slug);
+    await ctx.orch.retryDeposit(failedSlug);
     await ctx.orch.whenIdle();
-    expect(ctx.deposits.map((d) => d.run.slug)).toEqual([b.slug, z.slug, b.slug]);
-    expect(runOf(ctx, b.slug).status).toBe("deposited");
-    expect(runOf(ctx, a.slug).status).toBe("deposit_queued"); // reste en attente
-    expect(runOf(ctx, z.slug).status).toBe("deposit_refused");
+    expect(ctx.deposits.map((d) => d.run.slug)).toEqual([failedSlug, refusedSlug, failedSlug]);
+    expect(runOf(ctx, failedSlug).status).toBe("deposited");
+    expect(runOf(ctx, waitingSlug).status).toBe("deposit_queued"); // reste en attente
+    expect(runOf(ctx, refusedSlug).status).toBe("deposit_refused");
     expect(ctx.orch.snapshot().queuePaused).toBe(true);
 
     await ctx.orch.tick();
@@ -967,7 +973,7 @@ describe("orchestrator", () => {
 
     await ctx.orch.resumeQueue();
     await ctx.orch.whenIdle();
-    expect(ctx.deposits.map((d) => d.run.slug).at(-1)).toBe(a.slug);
+    expect(ctx.deposits.map((d) => d.run.slug).at(-1)).toBe(waitingSlug);
   });
 
   test("retryDeposit goes ahead of the waiting queue", async () => {

@@ -21,8 +21,8 @@ export class DepotRowNotFound extends Error {
   }
 }
 
-/** Numéro de dépôt exploitable : alphanumérique, 4 à 64 caractères (jamais de `|` qui corromprait le tableau). */
-export const DEPOT_ID_PATTERN = /^[A-Za-z0-9]{4,64}$/;
+// La règle vit dans un module sans dépendance (le navigateur l'importe aussi) ; réexportée pour les imports existants.
+export { DEPOT_ID_PATTERN } from "./depot-id.ts";
 
 const COLUMN_COUNT = 5;
 const DEPOT_ID_COLUMN = 3;

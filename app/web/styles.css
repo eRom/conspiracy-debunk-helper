@@ -597,3 +597,100 @@ a:focus-visible {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* ---------------------------------------------------------------- dialogue (saisie du numéro de dépôt) */
+
+/* Surface de popover (flou, ombre et anneau du DS), rayon de fenêtre : un dialogue modal, pas un menu. */
+.dialog {
+  width: var(--panel-terminal-w);
+  max-width: calc(100vw - var(--sp-5) * 2);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-window);
+  background: var(--surface-popover);
+  -webkit-backdrop-filter: var(--blur-popover);
+  backdrop-filter: var(--blur-popover);
+  box-shadow: var(--shadow-popover);
+  color: var(--text-body);
+}
+
+.dialog::backdrop {
+  background: var(--surface-recessed);
+}
+
+.dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: var(--sp-5);
+}
+
+.dialog-title {
+  margin: 0;
+  font-size: var(--text-headline);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.01em;
+  color: var(--label-strong);
+}
+
+.dialog-sub {
+  margin: var(--sp-1) 0 0;
+  font-size: var(--text-small);
+  color: var(--label-2);
+  overflow-wrap: anywhere;
+}
+
+.dialog-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.dialog-help,
+.dialog-error {
+  margin: 0;
+  font-size: var(--text-small);
+}
+
+.dialog-help {
+  color: var(--label-3);
+}
+
+.dialog-error {
+  color: var(--accent-red);
+  overflow-wrap: anywhere;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+}
+
+/* ---------------------------------------------------------------- champ */
+
+.field {
+  width: 100%;
+  height: var(--control-h);
+  padding: 0 var(--sp-3);
+  border: 0;
+  border-radius: var(--radius-field);
+  background: var(--surface-recessed);
+  box-shadow: var(--shadow-field);
+  color: var(--label-1);
+  font: inherit;
+  outline: none;
+}
+
+.field-mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-mono-terminal);
+}
+
+.field:focus {
+  box-shadow: var(--shadow-field-focus);
+}
+
+.field::placeholder {
+  color: var(--label-placeholder);
+}

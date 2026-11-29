@@ -51,6 +51,7 @@ const ACTION_LABELS: Record<RowAction, string> = {
   relaunch: "Relancer",
   "deposit-anyway": "Déposer quand même",
   "retry-deposit": "Relancer le dépôt",
+  "depot-id": "Saisir le numéro",
   verification: "Voir VERIFICATION.md",
 };
 

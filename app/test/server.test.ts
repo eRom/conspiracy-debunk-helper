@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createEventBus, createServer, startDesk, type DeskApi } from "../src/server.ts";
-import { InvalidStateError, LaunchError, Orchestrator, UnknownRunError, type DeskEvent, type DeskSnapshot } from "../src/orchestrator.ts";
+import { InvalidInputError, InvalidStateError, LaunchError, Orchestrator, UnknownRunError, type DeskEvent, type DeskSnapshot } from "../src/orchestrator.ts";
 import { saveRun, type RunRecord } from "../src/runs.ts";
 
 const snapshot: DeskSnapshot = {
@@ -49,6 +49,11 @@ function fakeOrchestrator() {
     retryDeposit: async (slug) => {
       unknown(slug);
       calls.push("retry " + slug);
+    },
+    recordDepotId: async (slug, depotId) => {
+      if (slug === "busy-run") throw new InvalidStateError("le dépôt de busy-run est en cours");
+      unknown(slug);
+      calls.push("depot-id " + slug + " " + depotId);
     },
     resumeQueue: async () => {
       calls.push("resume");
@@ -121,6 +126,48 @@ describe("api", () => {
     const res = await post(base + "/api/runs/known-run/deposit-anyway");
     expect(res.status).toBe(409);
     expect(((await res.json()) as { error: string }).error).toBe("le run known-run n'est pas en audit incomplet");
+  });
+
+  test("depot-id answers 400 on a bad body and never calls the orchestrator", async () => {
+    const { orch, calls } = fakeOrchestrator();
+    const { base } = start(orch);
+    const url = base + "/api/runs/known-run/depot-id";
+    expect((await fetch(url, { method: "POST", body: "{pas du json" })).status).toBe(400);
+    for (const body of [{}, { depotId: 12345678 }, { depotId: null }, { depotId: "abc" }, { depotId: "ab cd" }, { depotId: "ab|cd" }, { depotId: "   " }, { depotId: "a".repeat(65) }]) {
+      const res = await post(url, body);
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toBeTruthy();
+    }
+    expect(calls).toEqual([]);
+  });
+
+  test("depot-id is 404 on an unknown run and 409 when the run refuses", async () => {
+    const { orch, calls } = fakeOrchestrator();
+    const { base } = start(orch);
+    const unknown = await post(base + "/api/runs/ghost-run/depot-id", { depotId: "Xy12Ab34" });
+    expect(unknown.status).toBe(404);
+    const busy = await post(base + "/api/runs/busy-run/depot-id", { depotId: "Xy12Ab34" });
+    expect(busy.status).toBe(409);
+    expect(await busy.json()).toEqual({ error: "le dépôt de busy-run est en cours" });
+    expect(calls).toEqual([]);
+  });
+
+  test("depot-id gives the orchestrator the trimmed id", async () => {
+    const { orch, calls } = fakeOrchestrator();
+    const { base } = start(orch);
+    const res = await post(base + "/api/runs/known-run/depot-id", { depotId: "  Xy12Ab34 " });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    expect(calls).toEqual(["depot-id known-run Xy12Ab34"]);
+    expect((await fetch(base + "/api/runs/known-run/depot-id")).status).toBe(405);
+  });
+
+  test("an invalid input error raised by the orchestrator is a 400", async () => {
+    const { orch } = fakeOrchestrator();
+    const { base } = start({ ...orch, recordDepotId: async () => { throw new InvalidInputError("numéro refusé"); } });
+    const res = await post(base + "/api/runs/known-run/depot-id", { depotId: "Xy12Ab34" });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "numéro refusé" });
   });
 
   test("slug that is not a-z0-9- is 400 before anything is read", async () => {

@@ -1,4 +1,5 @@
 import type { DeskEvent, DeskSnapshot } from "../src/orchestrator.ts";
+import { DEPOT_ID_PATTERN } from "../src/depot-id.ts";
 import type { ProgressEvent } from "../src/stream.ts";
 import { openLiveStream } from "./live.ts";
 import {
@@ -146,6 +147,75 @@ function refreshProgressSoon(): void {
   }, PROGRESS_REFRESH_MS);
 }
 
+// ---------------------------------------------------------------- saisie du numéro de dépôt
+
+// Le dialogue est statique dans index.html, hors des zones réécrites par render() : un instantané ne vide pas la saisie.
+const depotDialog = byId("depot-dialog") as HTMLDialogElement;
+const depotForm = byId("depot-form") as HTMLFormElement;
+const depotInput = byId("depot-input") as HTMLInputElement;
+const depotError = byId("depot-error");
+const depotCancel = byId("depot-cancel") as HTMLButtonElement;
+const depotSave = byId("depot-save") as HTMLButtonElement;
+let depotSlug = "";
+let depotBusy = false;
+
+const depotValue = () => depotInput.value.trim();
+
+function syncDepotDialog(): void {
+  depotSave.disabled = depotBusy || !DEPOT_ID_PATTERN.test(depotValue());
+  depotCancel.disabled = depotBusy;
+}
+
+function showDepotError(message: string | null): void {
+  depotError.textContent = message ?? "";
+  depotError.hidden = message === null;
+}
+
+function openDepotDialog(slug: string, title: string): void {
+  depotSlug = slug;
+  depotBusy = false;
+  depotInput.value = "";
+  byId("depot-article").textContent = title;
+  showDepotError(null);
+  syncDepotDialog();
+  depotDialog.showModal();
+  depotInput.focus();
+}
+
+async function submitDepotId(): Promise<void> {
+  if (depotBusy || !DEPOT_ID_PATTERN.test(depotValue())) return;
+  depotBusy = true;
+  showDepotError(null);
+  syncDepotDialog();
+  const { error } = await post("/api/runs/" + encodeURIComponent(depotSlug) + "/depot-id", { depotId: depotValue() });
+  depotBusy = false;
+  if (error === null) {
+    depotDialog.close(); // la ligne se met à jour par l'instantané en direct
+    return;
+  }
+  showDepotError(error); // la valeur saisie reste en place
+  syncDepotDialog();
+  depotInput.focus();
+}
+
+depotInput.addEventListener("input", () => {
+  showDepotError(null);
+  syncDepotDialog();
+});
+depotForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void submitDepotId();
+});
+depotCancel.addEventListener("click", () => depotDialog.close());
+// Échap pendant l'envoi : le dialogue reste ouvert, le résultat doit rester lisible.
+depotDialog.addEventListener("cancel", (event) => {
+  if (depotBusy) event.preventDefault();
+});
+depotDialog.addEventListener("close", () => {
+  // La ligne a pu être réécrite pendant la saisie : le focus revient sur le bouton de la même ligne s'il existe encore.
+  byId("r-follow").querySelector<HTMLElement>('[data-action="depot-id"][data-slug="' + CSS.escape(depotSlug) + '"]')?.focus();
+});
+
 // ---------------------------------------------------------------- actions
 
 async function runAction(action: string, button: HTMLElement): Promise<void> {
@@ -186,6 +256,9 @@ async function runAction(action: string, button: HTMLElement): Promise<void> {
         return;
       }
       break;
+    case "depot-id":
+      openDepotDialog(slug, title);
+      return;
     case "close-panel":
       state.panel = null;
       panelToken++;
@@ -212,7 +285,8 @@ document.addEventListener("click", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && state.panel) {
+  // Échap appartient au dialogue tant qu'il est ouvert : le panneau de suivi reste en place.
+  if (event.key === "Escape" && state.panel && !depotDialog.open) {
     state.panel = null;
     panelToken++;
     render();

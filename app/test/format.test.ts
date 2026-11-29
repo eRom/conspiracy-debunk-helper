@@ -128,6 +128,16 @@ describe("row actions", () => {
     expect(rowActions(row({ depotStatus: "todo" }))).toEqual([]);
   });
 
+  test("the depot number is typed by hand on the two ambiguous deposit states only", () => {
+    for (const status of Object.keys(STATUS_VIEW) as RunStatus[]) {
+      const offered = rowActions(row({ run: run(status) })).includes("depot-id");
+      expect(offered).toBe(status === "needs_check" || status === "deposit_unclear");
+    }
+    expect(rowActions(row({ run: run("needs_check") }))).toEqual(["depot-id", "verification"]);
+    expect(rowActions(row({ run: run("deposit_unclear") }))).toEqual(["retry-deposit", "depot-id", "verification"]);
+    expect(rowActions(row({ depotStatus: "done", depotId: "d43c2a89" }))).not.toContain("depot-id");
+  });
+
   test("a folder outside articles/<slug>/ has no VERIFICATION.md to open", () => {
     expect(slugOfFolder("articles/demo/")).toBe("demo");
     expect(slugOfFolder("autre/demo/")).toBeNull();

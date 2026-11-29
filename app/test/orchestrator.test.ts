@@ -7,7 +7,7 @@ import { buildAgentCommand, buildPrompt } from "../src/agents.ts";
 import type { AuditResult } from "../src/audit.ts";
 import { AGENT_PRESETS, CONFIG } from "../src/config.ts";
 import type { DepositOutcome } from "../src/deposit.ts";
-import { InvalidStateError, LaunchError, Orchestrator, UnknownRunError, type DeskEvent } from "../src/orchestrator.ts";
+import { InvalidInputError, InvalidStateError, LaunchError, Orchestrator, UnknownRunError, type DeskEvent } from "../src/orchestrator.ts";
 import { appendDepotRow, parseDepot } from "../src/depot.ts";
 import { loadRuns, saveRun, type RunRecord } from "../src/runs.ts";
 
@@ -1447,5 +1447,112 @@ describe("site counters follow deposits and draws", () => {
     await ctx.orch.draw();
     await ctx.orch.whenIdle();
     expect(latestSite(ctx)).toEqual({ total: 1381, deposes: 58, restants: 1323 });
+  });
+});
+
+describe("manual depot id", () => {
+  /** Mène un run jusqu'à l'issue ambiguë demandée, sans rien écrire dans DEPOT.md. */
+  async function ambiguousRun(ctx: Ctx, status: "needs_check" | "deposit_unclear", id = "T1", title = "Premier texte à vérifier") {
+    ctx.depositOutcome = () => ({ status, message: "réponse ambiguë" });
+    const run = await launchText(ctx, id, title);
+    await finishAgent(ctx, run);
+    await ctx.orch.tick();
+    await ctx.orch.whenIdle();
+    expect(runOf(ctx, run.slug).status).toBe(status);
+    return run;
+  }
+  const depotIdOf = async (ctx: Ctx, run: RunRecord) => parseDepot(await depotText(ctx)).find((r) => r.folder === run.folder)?.depotId;
+
+  for (const status of ["needs_check", "deposit_unclear"] as const) {
+    test("a depot id typed by hand from " + status + " makes the run deposited and lands in DEPOT.md", async () => {
+      const ctx = await setup();
+      const lines: string[] = [];
+      ctx.deps.log = (line) => lines.push(line);
+      const run = await ambiguousRun(ctx, status);
+      expect(runOf(ctx, run.slug)).toMatchObject({ depositInFlight: true, siteMessage: "réponse ambiguë" });
+      ctx.nextDraw = drawResponse("T9", "Autre");
+      await ctx.orch.recordDepotId(run.slug, "  Xy12Ab34  ");
+
+      const after = runOf(ctx, run.slug);
+      expect(after.status).toBe("deposited");
+      expect(after.depotId).toBe("Xy12Ab34");
+      expect(after.depositInFlight).toBe(false);
+      expect(after.siteMessage).toBeUndefined();
+      expect(after.history.at(-1)).toMatchObject({ status: "deposited", note: "numéro saisi à la main" });
+      const stored = await storedRun(ctx, run.slug);
+      expect(stored).toMatchObject({ status: "deposited", depotId: "Xy12Ab34", depositInFlight: false });
+      expect(stored.siteMessage).toBeUndefined();
+      expect(await depotIdOf(ctx, run)).toBe("Xy12Ab34");
+      expect(lines.some((l) => l.startsWith("manual depot id slug=" + run.slug))).toBe(true);
+      const row = ctx.orch.snapshot().rows.find((r) => r.folder === run.folder);
+      expect(row?.depotId).toBe("Xy12Ab34");
+    });
+  }
+
+  test("a run typed by hand moves to published when its article appears on the site", async () => {
+    const ctx = await setup();
+    const run = await ambiguousRun(ctx, "needs_check");
+    await ctx.orch.recordDepotId(run.slug, "Xy12Ab34");
+    await ctx.orch.refreshPublished();
+    expect(runOf(ctx, run.slug).status).toBe("deposited");
+    ctx.published = [{ titre: run.title, url: run.url, date_publication: "2026-11-30", contributeur: "eRom" }];
+    await ctx.orch.refreshPublished();
+    expect(runOf(ctx, run.slug).status).toBe("published");
+    expect(ctx.orch.snapshot().rows.find((r) => r.folder === run.folder)?.published).toBe(true);
+  });
+
+  test("an invalid id is refused without touching the run or DEPOT.md", async () => {
+    const ctx = await setup();
+    const run = await ambiguousRun(ctx, "needs_check");
+    const before = await depotText(ctx);
+    for (const bad of ["abc", "ab cd", "ab|cd", "", "   ", "a".repeat(65), "été12345"]) {
+      await expect(ctx.orch.recordDepotId(run.slug, bad)).rejects.toBeInstanceOf(InvalidInputError);
+    }
+    expect(runOf(ctx, run.slug).status).toBe("needs_check");
+    expect(await depotText(ctx)).toBe(before);
+  });
+
+  test("a run that is not waiting for a number is refused, an unknown run is not found", async () => {
+    const ctx = await setup();
+    const deposited = await launchText(ctx, "T1", "Premier texte à vérifier");
+    await finishAgent(ctx, deposited);
+    await ctx.orch.tick();
+    await ctx.orch.whenIdle();
+    expect(runOf(ctx, deposited.slug).status).toBe("deposited");
+    await expect(ctx.orch.recordDepotId(deposited.slug, "Xy12Ab34")).rejects.toBeInstanceOf(InvalidStateError);
+
+    ctx.depositOutcome = () => ({ status: "deposit_error", message: "HTTP 400" });
+    const failed = await launchText(ctx, "T2", "Second texte");
+    await writeFile(failed.exitPath, "0\n");
+    ctx.alive.delete(failed.pid as number);
+    await writeFile(join(ctx.root, "articles", failed.slug, "VERIFICATION.md"), "v");
+    await writeFile(join(ctx.root, "DEPOT.md"), (await depotText(ctx)).replace("| NA | todo |", "| NA | done |"));
+    await ctx.orch.tick();
+    await ctx.orch.whenIdle();
+    expect(runOf(ctx, failed.slug).status).toBe("deposit_error");
+    await expect(ctx.orch.recordDepotId(failed.slug, "Xy12Ab34")).rejects.toBeInstanceOf(InvalidStateError);
+    expect(runOf(ctx, failed.slug).status).toBe("deposit_error");
+
+    await expect(ctx.orch.recordDepotId("ghost-run", "Xy12Ab34")).rejects.toBeInstanceOf(UnknownRunError);
+  });
+
+  test("a run whose deposit is still in progress is refused", async () => {
+    const ctx = await setup();
+    const attempts: Array<Promise<unknown>> = [];
+    let slug = "";
+    // Le journal est écrit alors que le dépôt n'a pas rendu la main : l'état est déjà needs_check, le verrou encore pris.
+    ctx.deps.log = (line) => {
+      if (line.startsWith("deposit slug=")) attempts.push(ctx.orch.recordDepotId(slug, "Xy12Ab34").then(() => "accepted", (e) => e));
+    };
+    ctx.depositOutcome = () => ({ status: "needs_check", message: "HTTP 502" });
+    const run = await launchText(ctx, "T1", "Premier texte à vérifier");
+    slug = run.slug;
+    await finishAgent(ctx, run);
+    await ctx.orch.tick();
+    await ctx.orch.whenIdle();
+    expect(attempts).toHaveLength(1);
+    const outcome = await attempts[0];
+    expect(outcome).toBeInstanceOf(InvalidStateError);
+    expect(runOf(ctx, run.slug).status).toBe("needs_check");
   });
 });

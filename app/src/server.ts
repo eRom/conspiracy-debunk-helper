@@ -3,8 +3,9 @@ import { isAlive, launchDetached, stopRun } from "./agents.ts";
 import { runAudit } from "./audit.ts";
 import { CONFIG } from "./config.ts";
 import { depositRun } from "./deposit.ts";
+import { DEPOT_ID_PATTERN } from "./depot-id.ts";
 import { createJournal } from "./journal.ts";
-import { InvalidStateError, LaunchError, Orchestrator, UnknownRunError, type DeskEvent } from "./orchestrator.ts";
+import { InvalidInputError, InvalidStateError, LaunchError, Orchestrator, UnknownRunError, type DeskEvent } from "./orchestrator.ts";
 
 /** Les seules méthodes de l'orchestrateur que les routes appellent (les tests fournissent un faux). */
 export type DeskApi = Pick<
@@ -16,6 +17,7 @@ export type DeskApi = Pick<
   | "stop"
   | "depositAnyway"
   | "retryDeposit"
+  | "recordDepotId"
   | "resumeQueue"
   | "progress"
   | "verificationPath"
@@ -58,10 +60,10 @@ const json = (body: unknown, status = 200) => Response.json(body, { status });
 const fail = (status: number, error: string) => json({ error }, status);
 const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Traduit une erreur de l'orchestrateur par sa classe : refus de lancement 400, run inconnu 404, état incompatible 409, le reste 500. */
+/** Traduit une erreur de l'orchestrateur par sa classe : refus de lancement ou entrée invalide 400, run inconnu 404, état incompatible 409, le reste 500. */
 function errorResponse(e: unknown): Response {
   const message = errorMessage(e);
-  if (e instanceof LaunchError) return fail(400, message);
+  if (e instanceof LaunchError || e instanceof InvalidInputError) return fail(400, message);
   if (e instanceof UnknownRunError) return fail(404, message);
   if (e instanceof InvalidStateError) return fail(409, message);
   return fail(500, message);
@@ -114,6 +116,26 @@ async function launchRoute(orch: DeskApi, req: Request): Promise<Response> {
   }
 }
 
+async function depotIdRoute(orch: DeskApi, req: Request, slug: string): Promise<Response> {
+  if (req.method !== "POST") return fail(405, "méthode non autorisée");
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return fail(400, "corps JSON invalide");
+  }
+  const { depotId } = (body ?? {}) as { depotId?: unknown };
+  if (typeof depotId !== "string") return fail(400, "depotId est requis");
+  const id = depotId.trim();
+  if (!DEPOT_ID_PATTERN.test(id)) return fail(400, "numéro de dépôt invalide : 4 à 64 lettres ou chiffres");
+  try {
+    await orch.recordDepotId(slug, id);
+    return json({ ok: true });
+  } catch (e) {
+    return errorResponse(e);
+  }
+}
+
 async function runRoute(orch: DeskApi, req: Request, slug: string, action: string): Promise<Response> {
   if (action === "verification" || action === "progress") {
     if (req.method !== "GET") return fail(405, "méthode non autorisée");
@@ -126,6 +148,7 @@ async function runRoute(orch: DeskApi, req: Request, slug: string, action: strin
     if (!path) return fail(404, "aucune VERIFICATION.md pour " + slug);
     return new Response(Bun.file(path), { headers: { "content-type": "text/plain; charset=utf-8" } });
   }
+  if (action === "depot-id") return depotIdRoute(orch, req, slug);
   if (!RUN_ACTIONS.has(action)) return fail(404, "route inconnue");
   if (req.method !== "POST") return fail(405, "méthode non autorisée");
   try {

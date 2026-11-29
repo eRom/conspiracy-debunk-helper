@@ -107,6 +107,14 @@ export class UnknownRunError extends Error {
   }
 }
 
+/** Entrée refusée (le serveur répond 400) ; le message est destiné à l'affichage. */
+export class InvalidInputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InvalidInputError";
+  }
+}
+
 /** Geste impossible dans l'état actuel du run (le serveur répond 409) ; le message est destiné à l'affichage. */
 export class InvalidStateError extends Error {
   constructor(message: string) {
@@ -119,6 +127,8 @@ export class InvalidStateError extends Error {
 const ACTIVE_STATUSES: RunStatus[] = ["running", "auditing", "deposit_queued", "depositing", "awaiting_human"];
 const RELAUNCHABLE: RunStatus[] = ["agent_failed", "audit_failed", "audit_incomplete"];
 const DEPOSIT_RETRYABLE: RunStatus[] = ["deposit_error", "awaiting_human", "deposit_refused", "deposit_unclear"];
+// Dépôt peut-être parti, numéro inconnu : seuls états où l'on peut saisir le numéro à la main.
+const MAYBE_DEPOSITED: RunStatus[] = ["needs_check", "deposit_unclear"];
 const MAX_EVENTS_PER_RUN = 1000;
 const LOG_TAIL_LINES = 20;
 const LOG_TAIL_BYTES = 65_536;
@@ -415,6 +425,29 @@ export class Orchestrator {
     if (!queued) this.forced.delete(slug);
     else this.log("retry-deposit slug=" + slug);
     this.pump();
+  }
+
+  /** Saisie à la main du numéro d'un dépôt resté ambigu : le run passe à « déposé », DEPOT.md reçoit le numéro. */
+  async recordDepotId(slug: string, depotId: string): Promise<void> {
+    const run = this.runs.get(slug);
+    if (!run) throw new UnknownRunError(slug);
+    if (!MAYBE_DEPOSITED.includes(run.status)) {
+      throw new InvalidStateError("le numéro du run " + slug + " ne peut pas être saisi depuis le statut « " + run.status + " »");
+    }
+    if (this.depositingNow.has(slug)) throw new InvalidStateError("le dépôt de " + slug + " est en cours");
+    const id = depotId.trim();
+    if (!DEPOT_ID_PATTERN.test(id)) throw new InvalidInputError("numéro de dépôt invalide : 4 à 64 lettres ou chiffres");
+    const done = await this.mutate(slug, MAYBE_DEPOSITED, (r) => ({
+      ...setStatus(r, "deposited", "numéro saisi à la main", this.deps.now()),
+      depotId: id,
+      depositInFlight: false,
+      siteMessage: undefined,
+    }));
+    if (!done) throw new InvalidStateError("le run " + slug + " a changé d'état pendant la saisie");
+    if (this.notBefore.delete(slug)) await this.saveQueueState();
+    this.log("manual depot id slug=" + slug + " depot=" + id);
+    await this.writeDepotId(done, id);
+    this.emitSnapshot();
   }
 
   async resumeQueue(): Promise<void> {

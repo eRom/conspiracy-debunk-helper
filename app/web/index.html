@@ -18,6 +18,23 @@
   </main>
   <aside class="panel" id="r-panel" aria-label="Suivi d'un article" hidden></aside>
 </div>
+<dialog class="dialog" id="depot-dialog" aria-labelledby="depot-title">
+  <form class="dialog-form" id="depot-form" novalidate>
+    <header class="dialog-head">
+      <h2 class="dialog-title" id="depot-title">Numéro de dépôt</h2>
+      <p class="dialog-sub" id="depot-article"></p>
+    </header>
+    <div class="dialog-field">
+      <input class="field field-mono" id="depot-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Numéro de dépôt" aria-describedby="depot-help depot-error" autofocus>
+      <p class="dialog-help" id="depot-help">4 à 64 lettres ou chiffres, tel que le site l'a affiché.</p>
+      <p class="dialog-error" id="depot-error" role="alert" hidden></p>
+    </div>
+    <footer class="dialog-actions">
+      <button type="button" class="btn btn-secondary" id="depot-cancel">Annuler</button>
+      <button type="submit" class="btn btn-primary" id="depot-save" disabled>Enregistrer</button>
+    </footer>
+  </form>
+</dialog>
 <script type="module" src="./app.ts"></script>
 </body>
 </html>

@@ -4,7 +4,7 @@ import type { RunRecord, RunStatus } from "../src/runs.ts";
 import type { ProgressEvent } from "../src/stream.ts";
 
 export type Tone = "green" | "yellow" | "red" | "neutral";
-export type RowAction = "stop" | "relaunch" | "deposit-anyway" | "retry-deposit" | "verification";
+export type RowAction = "stop" | "relaunch" | "deposit-anyway" | "retry-deposit" | "depot-id" | "verification";
 
 /** Libellé et couleur à sens fixe de chaque état d'un run (vert en cours, jaune en attente, rouge erreur). */
 export const STATUS_VIEW: Record<RunStatus, { label: string; tone: Tone }> = {
@@ -97,6 +97,8 @@ export function rowActions(row: DeskRow): RowAction[] {
   if (status === "deposit_error" || status === "awaiting_human" || status === "deposit_refused" || status === "deposit_unclear") {
     actions.push("retry-deposit");
   }
+  // Dépôt peut-être parti, numéro inconnu : le numéro se saisit à la main.
+  if (status === "needs_check" || status === "deposit_unclear") actions.push("depot-id");
   const hasVerification = row.run ? !NO_VERIFICATION_YET.includes(row.run.status) : row.depotStatus === "done";
   if (slugOfFolder(row.folder) && hasVerification) actions.push("verification");
   return actions;

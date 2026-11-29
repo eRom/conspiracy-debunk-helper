@@ -48,7 +48,7 @@ But : réduire un article à deux choix (le texte, l'agent) et un clic, puis voi
 ## Ce que le site expose (relevé le 29/11/2026 dans Phi et par curl)
 
 - `GET /api/etat` → `{"total":1381,"deposes":58,"restants":1323}`.
-- `GET /api/tirage?sauf=<id1,id2,…>` → `{"texte":{"id","genre","titre","url","date","rubrique","mots"},"jeton","delai_min_s":120}` ou `{"fini":true}`. Public, sans cookie ni captcha. Jeton `<id>.<unix_ts du tirage>.<hmac>` ; aucune durée de validité connue.
+- `GET /api/tirage?sauf=<id1,id2,…>` → `{"texte":{"id","genre","titre","url","date","rubrique","mots"},"jeton","delai_min_s":120}` ou `{"fini":true}`. Public, sans cookie ni captcha. Jeton `<id>.<unix_ts du tirage>.<hmac>`. Durée de validité non publiée ; elle couvre au moins un run, puisque les 6 dépôts manuels du 29/11 ont été faits après la vérification. Un refus pour jeton périmé tombe dans « dépôt en erreur » avec le message du site (choix de Claude).
 - Prompt : modèle dans `https://conspiracydebunk.info/participer.js?v=7`, ``function prompt_ia(t){return `…`;}``, variables `${t.titre}`, `${t.date||'non indiquée'}`, `${t.url}`. Le numéro `v=` vient de la page `/participer/`.
 - `POST /api/depot`, JSON `{texte_id, jeton, verification, pseudo, credit, captcha}` ; `captcha` = valeur de `[name="cf-turnstile-response"]` sur la page. Réponses : 200 `{id_depot}` ; 202 `{message}` ; 409 `{erreur}` (refusé, typiquement déjà déposé par quelqu'un) ; 425 `{erreur}` (trop tôt) ; 403 et 429 `{erreur}` (captcha refusé, limite) ; autre `{erreur, details[]}` (validation).
 - `GET /api/publies` → `[{url, titre, contributeur, date_publication}]`.
@@ -74,10 +74,15 @@ But : réduire un article à deux choix (le texte, l'agent) et un clic, puis voi
    - État du run : `app/data/runs/<slug>.json` (texte_id, jeton, tiré le, url, titre, agent, pid, chemins des journaux, horodatages, état). `app/data/` est ignoré par git.
    - Agent lancé détaché du serveur, cwd = racine du projet, flux de sortie vers `app/data/runs/<slug>.log`, code de sortie capturé dans un fichier à part (le serveur peut être mort à ce moment-là).
 3. **Consigne à l'agent**, identique pour tous : « Utilise la skill conspiracy-debunk pour vérifier le dossier articles/<slug>/. » Le dossier est désigné : la skill passe sa ligne à `in-progress` puis `done` d'elle-même, et deux runs parallèles ne se disputent plus la première ligne `todo`.
-4. **Fin de l'agent.** Le serveur rejoue l'audit : `python3 .agents/skills/conspiracy-debunk/scripts/audit_verification.py articles/<slug>` depuis la racine. Vert = code 0 et ligne DEPOT.md à `done`. Sinon : état « audit KO », sortie de l'audit visible, bouton « Relancer » (relance l'agent sur le même dossier, en reprenant sa session quand l'agent le permet, avec la sortie de l'audit dans la consigne).
+4. **Fin de l'agent.** Le serveur rejoue l'audit : `python3 .agents/skills/conspiracy-debunk/scripts/audit_verification.py articles/<slug>` depuis la racine.
+   - Vert = code 0, ligne DEPOT.md à `done`, et aucun des avertissements qui signalent un contrôle des citations sauté : « verification verbatim ignoree » (page Conspiracy Watch injoignable ou adresse absente de MISSION.md) et « aucun extrait entre « ... » ». Le script sort en 0 dans ces cas (lignes 193, 198 et 261 du 29/11). (Proposition de Claude, en attente de Romain.)
+   - Avertissement de citation : audit rejoué jusqu'à 3 fois à 10 min d'intervalle (panne réseau passagère), puis état « audit incomplet » avec un bouton « Déposer quand même ».
+   - Code non nul : état « audit KO », sortie de l'audit visible, bouton « Relancer ».
+   - Consigne de relance (choix de Claude) : « Utilise la skill conspiracy-debunk pour vérifier le dossier articles/<slug>/. NOTES.md et VERIFICATION.md existent déjà : je confirme que tu peux les reprendre et les corriger. Le dernier audit a échoué avec : <sortie de l'audit>. » Elle donne d'avance la confirmation que l'étape 1.3 de la skill exige avant d'écraser, sans modifier la skill. La ligne DEPOT.md reste dans l'état où l'agent l'a laissée ; la skill la repasse à `done` en fin de run. Reprise de session quand l'agent le permet, sinon run neuf avec la même consigne.
 5. **Dépôt**, automatique sur vert, en file unique (un dépôt à la fois) : runner Phi, agent Space, ouverture de `/participer/`, attente d'un jeton Turnstile non vide (30 s), `fetch('/api/depot')` depuis la page avec le corps ci-dessus (`verification` = contenu de VERIFICATION.md, `pseudo` `eRom`, `credit` `true`), lecture du statut, puis `complete()` de l'agent Space.
    - 200 : `id_depot` écrit dans la colonne `depot_id`, état « déposé ».
    - 409 : état « grillé », DEPOT.md inchangé.
+   - 202 : état « dépôt à clarifier » avec le `message` du site, aucun numéro écrit, aucun nouvel essai automatique : le client du site affiche ce cas en erreur, et un réessai risquerait un doublon (choix de Claude).
    - 425 : nouvel essai après le délai restant.
    - 403 ou 429 : état « dépôt refusé », file de dépôts suspendue jusqu'à ce que Romain la relance.
    - Turnstile vide après 30 s : `handOff` Phi vers Romain, état « attend ta main », reprise quand il rend la main.
@@ -96,6 +101,7 @@ But : réduire un article à deux choix (le texte, l'agent) et un clic, puis voi
 - Démarrage du serveur, réconciliation : pid vivant → en cours ; pid mort avec code de sortie → étape audit si pas faite ; audit vert sans dépôt → étape dépôt.
 - Écriture de DEPOT.md : relire juste avant, ne toucher qu'à la ligne visée ou ajouter en fin, écriture atomique (fichier temporaire puis renommage). La skill édite le même fichier : fenêtre de course réduite, pas nulle, acceptée.
 - Lignes de DEPOT.md sans run enregistré (les 6 du 29/11) : affichées dans le suivi, agent « inconnu ».
+- Dépôt interrompu par un redémarrage (requête partie, réponse perdue) puis rejoué : un 409 à ce moment-là donne l'état « à vérifier », pas « grillé » (choix de Claude).
 
 ### Interface (une page)
 
@@ -123,6 +129,10 @@ Suivi
 ### Configuration
 
 Pseudo (`eRom`), crédit (`true`), port local, préréglages d'agents, chemin du runner Phi, délais (Turnstile 30 s, rafraîchissement des publications).
+
+## Ordre imposé au plan
+
+Le plan commence par un spike Phi depuis un process lancé par bun, hors de toute session d'agent : consentement Phi, agent Space ouvert, jeton Turnstile lu, `complete()`. Le spike n'envoie jamais `/api/depot` (ce serait un vrai dépôt). Il fixe aussi le mécanisme « attend ta main » (`handOffAndWait` dans un process vivant, ou watcher). Si Phi refuse un pilote hors session d'agent, retour à Romain avant toute autre tâche (relecture du builder, 29/11).
 
 ## Laissé au builder
 

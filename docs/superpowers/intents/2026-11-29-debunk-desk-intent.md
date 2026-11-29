@@ -48,5 +48,13 @@ Romain contribue au programme « Participer » de conspiracydebunk.info avec des
 ## Compréhension restituée
 - Restitution du 29/11 (écran esquissé en texte, choix par défaut listés) : validée, correction de la commande agy.
 
+## Relecture du builder (29/11, ajouté après coup)
+Cinq questions, réglées ainsi :
+1. Durée de vie du jeton de tirage : au moins un run (6 dépôts manuels réussis après vérification) ; refus traité en « dépôt en erreur ». Choix de Claude.
+2. Réponse 202 : état « dépôt à clarifier », pas de réessai. Choix de Claude.
+3. Audit à code 0 qui a sauté le contrôle des citations : proposition de Claude (bloquer, rejouer 3 fois, puis « Déposer quand même ») soumise à Romain.
+4. « Relancer » face à l'étape 1.3 de la skill : la consigne de relance donne la confirmation d'écrasement. Choix de Claude.
+5. Runner Phi hors session d'agent : spike en tête du plan. Choix de Claude.
+
 ## Points ouverts
 - Langue de l'UI : le profil Application prescrit l'anglais, la règle globale de Romain le français. Claude a tranché pour le français (à confirmer à la lecture).

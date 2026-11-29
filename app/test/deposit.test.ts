@@ -1,15 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   buildCompleteScript,
   buildDepositScript,
+  DEFAULT_PAYLOAD_DIR,
   depositRun,
   mapDepositResponse,
   parseRunnerOutput,
   type DepositPayload,
 } from "../src/deposit";
+import { CONFIG } from "../src/config";
 import type { RunRecord } from "../src/runs";
 
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
@@ -38,7 +40,7 @@ type Harness = {
 async function execute(
   script: string,
   opts: {
-    tokenWaits?: Array<number | Error>;
+    tokenWaits?: Array<number | Error | { dialog: unknown }>;
     handoff?: HandoffAnswer;
     jsResult?: (expr: string) => unknown;
     payload?: DepositPayload;
@@ -259,6 +261,25 @@ describe("deposit script", () => {
     expect(h.exprs).toHaveLength(0);
   });
 
+  test("dialog result is not a token", async () => {
+    // Phi rend { dialog } quand une boîte de dialogue de la page est ouverte : ce n'est pas un jeton.
+    const h = await execute(SCRIPT(), {
+      tokenWaits: [{ dialog: { type: "alert" } } as any, 837],
+      handoff: { owner: "agent" },
+    });
+    expect(h.outputs().map((o) => o.kind)).toEqual(["handoff", "posting", "response"]);
+    expect(h.calls.indexOf("handOffAndWait")).toBeLessThan(h.calls.indexOf("js"));
+  });
+
+  test("dialog result after hand back does not post", async () => {
+    const h = await execute(SCRIPT(), {
+      tokenWaits: [{ dialog: {} } as any, { dialog: {} } as any],
+      handoff: { owner: "agent" },
+    });
+    expect(h.exprs).toHaveLength(0);
+    expect(h.outputs().map((o) => o.kind)).toEqual(["handoff"]);
+  });
+
   test("hand back without a token does not post", async () => {
     const h = await execute(SCRIPT(), {
       tokenWaits: [new Error("timeout"), new Error("timeout")],
@@ -341,19 +362,30 @@ function makeRun(overrides: Partial<RunRecord> = {}): RunRecord {
 }
 
 describe("depositRun", () => {
-  async function withFakePhi(stdouts: string[], extra: { onLines?: string[][] } = {}) {
+  async function withFakePhi(stdouts: string[], opts: { throwOnDeposit?: boolean } = {}) {
     const dir = await mkdtemp(join(tmpdir(), "deposit-test-"));
     const scripts: string[] = [];
     const timeouts: Array<number | undefined> = [];
+    const seen: { payload?: string; mode?: number } = {};
     let round = 0;
     const runPhi = async (script: string, o: { timeoutMs?: number; onLine?: (l: string) => void } = {}) => {
       scripts.push(script);
       timeouts.push(o.timeoutMs);
+      if (round === 0) {
+        // Le payload doit exister pendant le round de dépôt.
+        const path = join(dir, "un-article.json");
+        seen.payload = await readFile(path, "utf8").catch(() => undefined);
+        seen.mode = (await stat(path).catch(() => null))?.mode;
+        if (opts.throwOnDeposit) {
+          round++;
+          throw new Error("spawn failed");
+        }
+      }
       const stdout = stdouts[round++] ?? "";
       for (const line of stdout.split("\n")) o.onLine?.(line);
       return { exitCode: 0, stdout };
     };
-    return { dir, scripts, timeouts, runPhi, settings: { runsDir: dir, runPhi, turnstileTimeoutS: 30, forceHandoff: false, dryDeposit: false } };
+    return { dir, scripts, timeouts, seen, runPhi, settings: { payloadDir: dir, runPhi, turnstileTimeoutS: 30, forceHandoff: false, dryDeposit: false } };
   }
 
   test("dry deposit never runs Phi", async () => {
@@ -374,8 +406,7 @@ describe("depositRun", () => {
     expect(f.scripts[0]).toContain("debunk-desk-depot-un-article");
     expect(f.scripts[1]).toContain("complete");
     expect(f.timeouts[0]).toBe((30 + 1800 + 120) * 1000);
-    const written = JSON.parse(await readFile(join(f.dir, "un-article.payload.json"), "utf8"));
-    expect(written).toEqual({
+    expect(JSON.parse(f.seen.payload!)).toEqual({
       texte_id: "t-123",
       jeton: "jeton-abc",
       verification: NASTY,
@@ -411,16 +442,44 @@ describe("depositRun", () => {
   });
 
   test("the complete round still runs when the deposit round throws", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "deposit-test-"));
-    const scripts: string[] = [];
-    const runPhi = async (script: string) => {
-      scripts.push(script);
-      if (scripts.length === 1) throw new Error("spawn failed");
-      return { exitCode: 0, stdout: "" };
-    };
-    const outcome = await depositRun(makeRun(), "v", { replayed: false }, { runsDir: dir, runPhi, dryDeposit: false });
+    const f = await withFakePhi([], { throwOnDeposit: true });
+    const outcome = await depositRun(makeRun(), "v", { replayed: false }, f.settings);
+    expect(outcome).toMatchObject({ status: "deposit_error", message: "spawn failed" });
+    expect(f.scripts).toHaveLength(2);
+    expect(f.scripts[1]).toContain("complete");
+  });
+
+  test("payload lives outside runsDir and is removed after the round", async () => {
+    const f = await withFakePhi(['{"kind":"response","status":200,"body":{"id_depot":"d1"}}', ""]);
+    await depositRun(makeRun(), "v", { replayed: false }, f.settings);
+    // Présent pendant le round, en 0600, sous le dossier dédié (jamais sous runsDir).
+    expect(JSON.parse(f.seen.payload!).jeton).toBe("jeton-abc");
+    expect(f.seen.mode! & 0o777).toBe(0o600);
+    expect(f.scripts[0]).toContain(JSON.stringify(join(f.dir, "un-article.json")));
+    expect(f.dir.startsWith(CONFIG.runsDir)).toBe(false);
+    expect(await readdir(f.dir)).toEqual([]);
+  });
+
+  test("payload is removed even when the deposit round throws", async () => {
+    const f = await withFakePhi([], { throwOnDeposit: true });
+    await depositRun(makeRun(), "v", { replayed: false }, f.settings);
+    expect(f.seen.payload).toBeDefined();
+    expect(await readdir(f.dir)).toEqual([]);
+  });
+
+  test("default payload directory is data/payloads, not runsDir", () => {
+    expect(DEFAULT_PAYLOAD_DIR).toBe(join(CONFIG.dataDir, "payloads"));
+    expect(DEFAULT_PAYLOAD_DIR.startsWith(CONFIG.runsDir)).toBe(false);
+  });
+
+  test("payload write failure is deposit_error", async () => {
+    const f = await withFakePhi([]);
+    const blocker = join(f.dir, "blocker");
+    await writeFile(blocker, "x");
+    const outcome = await depositRun(makeRun(), "v", { replayed: false }, { ...f.settings, payloadDir: join(blocker, "sub") });
     expect(outcome.status).toBe("deposit_error");
-    expect(scripts).toHaveLength(2);
+    expect(outcome.message).toBeTruthy();
+    expect(f.scripts).toHaveLength(0);
   });
 
   test("maps the site response with replayed and attempts", async () => {

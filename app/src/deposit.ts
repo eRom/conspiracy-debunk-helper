@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { CONFIG } from "./config.ts";
 import { runPhiScript } from "./phi.ts";
@@ -26,6 +26,9 @@ export type DepositOutcome = {
   retryAfterS?: number;
   stopQueue?: boolean;
 };
+
+// Dossier dédié aux payloads (jamais sous runsDir : loadRuns y lit tous les *.json).
+export const DEFAULT_PAYLOAD_DIR = join(CONFIG.dataDir, "payloads");
 
 const HANDOFF_TIMEOUT_S = 1800;
 // Relecture du jeton après la main rendue : une seule, courte.
@@ -71,7 +74,11 @@ export function buildDepositScript(
     `await openTab(${lit(CONFIG.siteBase + "/participer/")});`,
     `const tokenExpr = ${lit(TOKEN_LENGTH_EXPR)};`,
     `async function waitForToken(timeoutS) {`,
-    `  try { await waitForFunction(tokenExpr, { timeout: timeoutS }); return true; } catch (e) { return false; }`,
+    `  try {`,
+    `    const found = await waitForFunction(tokenExpr, { timeout: timeoutS });`,
+    `    // Phi rend { dialog } quand une boîte de dialogue de la page est ouverte : ce n'est pas un jeton.`,
+    `    return Boolean(found) && !(typeof found === "object" && found.dialog);`,
+    `  } catch (e) { return false; }`,
     `}`,
     `let tokenReady = await waitForToken(${lit(turnstileTimeoutS)});`,
     `let mayPost = true;`,
@@ -193,8 +200,8 @@ export type DepositSettings = {
   forceHandoff?: boolean;
   dryDeposit?: boolean;
   runPhi?: typeof runPhiScript;
-  // Dossier du fichier payload (CONFIG.runsDir par défaut) ; surchargé par les tests.
-  runsDir?: string;
+  // Dossier du fichier payload (DEFAULT_PAYLOAD_DIR par défaut) ; surchargé par les tests.
+  payloadDir?: string;
 };
 
 /**
@@ -213,9 +220,9 @@ export async function depositRun(
   const turnstileTimeoutS = settings.turnstileTimeoutS ?? CONFIG.turnstileTimeoutS;
   const forceHandoff = settings.forceHandoff ?? CONFIG.forceHandoff;
   const runPhi = settings.runPhi ?? runPhiScript;
-  const runsDir = settings.runsDir ?? CONFIG.runsDir;
+  const payloadDir = settings.payloadDir ?? DEFAULT_PAYLOAD_DIR;
   const spaceName = `debunk-desk-depot-${run.slug}`;
-  const payloadPath = join(runsDir, `${run.slug}.payload.json`);
+  const payloadPath = join(payloadDir, `${run.slug}.json`);
 
   const payload: DepositPayload = {
     texte_id: run.textId,
@@ -224,8 +231,14 @@ export async function depositRun(
     pseudo: CONFIG.pseudo,
     credit: CONFIG.credit,
   };
-  await mkdir(runsDir, { recursive: true });
-  await writeFile(payloadPath, JSON.stringify(payload));
+  try {
+    await mkdir(payloadDir, { recursive: true, mode: 0o700 });
+    // Le fichier porte le jeton : lisible par le seul utilisateur.
+    await writeFile(payloadPath, JSON.stringify(payload), { mode: 0o600 });
+  } catch (err) {
+    await rm(payloadPath, { force: true }).catch(() => {});
+    return { status: "deposit_error", message: `payload non écrit : ${err instanceof Error ? err.message : String(err)}` };
+  }
 
   let output: RunnerOutput;
   try {
@@ -244,6 +257,8 @@ export async function depositRun(
     } catch {
       // le Space expirera de lui-même : la fermeture est un nettoyage, jamais un résultat
     }
+    // Le payload ne survit jamais au round, quoi qu'il se soit passé.
+    await rm(payloadPath, { force: true }).catch(() => {});
   }
 
   switch (output.kind) {

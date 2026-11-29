@@ -1769,6 +1769,18 @@ describe("abandon", () => {
     expect(ctx.events.at(-1)?.type).toBe("snapshot");
   });
 
+  test("a path recorded outside articles/, runs/ and logs/ is never trashed", async () => {
+    const ctx = await setup();
+    const { run } = await failedRun(ctx);
+    const outside = join(ctx.root, "elsewhere.log");
+    await writeFile(outside, "fichier qui n'appartient pas au run\n");
+    const runs = (ctx.orch as unknown as { runs: Map<string, RunRecord> }).runs;
+    runs.set(run.slug, { ...(runs.get(run.slug) as RunRecord), logPath: outside });
+    await ctx.orch.abandon(run.slug);
+    expect(ctx.trashed[0]).not.toContain(outside);
+    expect(existsSync(outside)).toBe(true);
+  });
+
   test("paths that do not exist are skipped and nothing is trashed when there is nothing left", async () => {
     const ctx = await setup();
     const run = await launchText(ctx, "T1", "Premier texte à vérifier");

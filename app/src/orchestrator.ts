@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { lstat, mkdir, readdir, readFile, rename, rmdir, stat, unlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { auditVerdict, type AuditResult } from "./audit.ts";
 import {
   buildAgentCommand,
@@ -454,8 +454,13 @@ export class Orchestrator {
         if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
       }
     }
+    // Garde-fou : un fichier de run copié ou altéré ne doit jamais envoyer à la corbeille un fichier hors du projet.
+    const allowedDirs = [join(this.deps.root, "articles"), this.deps.runsDir, ...(this.deps.logsDir ? [this.deps.logsDir] : [])].map(
+      (dir) => resolve(dir) + sep,
+    );
+    const inside = (path: string) => allowedDirs.some((dir) => resolve(path).startsWith(dir));
     const existing: string[] = [];
-    for (const path of new Set(candidates)) {
+    for (const path of new Set(candidates.filter(inside))) {
       try {
         await lstat(path);
         existing.push(path);

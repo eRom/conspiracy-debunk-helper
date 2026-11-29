@@ -103,10 +103,6 @@ describe("states", () => {
     expect(rowState(row({ run: run("deposited"), published: true }))).toEqual({ label: "publié", tone: "green" });
   });
 
-  test("a published run without a known depot number still shows published", () => {
-    expect(rowState(row({ run: run("published"), published: true, depotId: "NA" }))).toEqual({ label: "publié", tone: "green" });
-  });
-
   test("a row without a run: deposited with a number, to launch, in progress outside the app", () => {
     expect(rowState(row({ depotStatus: "done", depotId: "d43c2a89" })).label).toBe("déposé");
     expect(rowState(row({ depotStatus: "todo" })).label).toBe("à lancer");

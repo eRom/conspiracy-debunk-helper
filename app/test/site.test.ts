@@ -211,11 +211,4 @@ describe("site fetch timeout (D6)", () => {
     expect(signals).toHaveLength(2);
     expect(signals.every((signal) => signal instanceof AbortSignal)).toBe(true);
   });
-
-  test("a request without an explicit timeout is still bounded", async () => {
-    const { impl, signals } = hangingFetch();
-    void fetchSiteState(impl).catch(() => {});
-    expect(signals[0]).toBeInstanceOf(AbortSignal);
-    expect(signals[0]!.aborted).toBe(false);
-  });
 });

@@ -25,9 +25,9 @@ const incomplete: AuditResult = {
 };
 const failed: AuditResult = { exitCode: 1, output: "[ERREUR] tiret cadratin", errors: ["tiret cadratin"], warnings: [], quoteCheckSkipped: false };
 
-function tirage(id: string, titre: string) {
+function drawResponse(id: string, title: string) {
   return {
-    texte: { id, genre: "Article", titre, url: "https://www.conspiracywatch.info/" + id + ".html", date: "2015-03-25", rubrique: "En bref", mots: 178 },
+    texte: { id, genre: "Article", titre: title, url: "https://www.conspiracywatch.info/" + id + ".html", date: "2015-03-25", rubrique: "En bref", mots: 178 },
     jeton: id + ".1795958094.fake-signature-for-tests",
     delai_min_s: 120,
   };
@@ -46,7 +46,7 @@ async function setup(settings?: { auditRetries?: number; auditRetryDelayMs?: num
     root,
     runsDir,
     clock: Date.UTC(2026, 10, 29, 12, 0, 0),
-    nextTirage: tirage("T1", "Premier texte à vérifier"),
+    nextDraw: drawResponse("T1", "Premier texte à vérifier"),
     published: [] as Array<{ titre: string; url: string; date_publication: string; contributeur: string }>,
     siteDown: false,
     templateDown: false,
@@ -64,7 +64,7 @@ async function setup(settings?: { auditRetries?: number; auditRetryDelayMs?: num
   };
   const fetchImpl = (async (input: any) => {
     const url = String(input);
-    if (url.includes("/api/tirage")) return Response.json(ctx.nextTirage);
+    if (url.includes("/api/tirage")) return Response.json(ctx.nextDraw);
     if (url.includes("/api/etat")) {
       if (ctx.siteDown) return new Response("down", { status: 503 });
       return Response.json({ total: 1381, deposes: 58, restants: 1323 });
@@ -94,6 +94,7 @@ async function setup(settings?: { auditRetries?: number; auditRetryDelayMs?: num
     isAlive: (pid) => pid !== undefined && ctx.alive.has(pid),
     stop: (pid) => {
       ctx.stopped.push(pid);
+      if (pid !== undefined) ctx.alive.delete(pid); // un processus arrêté meurt
     },
     audit: async (slug) => {
       ctx.audits.push(slug);
@@ -119,8 +120,8 @@ function restart(ctx: Ctx, override: Partial<Deps> = {}): Orchestrator {
 }
 
 /** Tire puis lance un texte ; rend le run. */
-async function launchText(ctx: Ctx, id: string, titre: string, agent = AGENT): Promise<RunRecord> {
-  ctx.nextTirage = tirage(id, titre);
+async function launchText(ctx: Ctx, id: string, title: string, agent = AGENT): Promise<RunRecord> {
+  ctx.nextDraw = drawResponse(id, title);
   const drawn = await ctx.orch.draw();
   if ("finished" in drawn) throw new Error("unexpected end of draw");
   return ctx.orch.launch(drawn.id, agent);
@@ -242,12 +243,12 @@ describe("orchestrator", () => {
     const ctx = await setup();
     const before = await depotText(ctx);
 
-    ctx.nextTirage = tirage("T0", "?!…");
+    ctx.nextDraw = drawResponse("T0", "?!…");
     const empty = (await ctx.orch.draw()) as { id: string };
     await expect(ctx.orch.launch(empty.id, AGENT)).rejects.toBeInstanceOf(LaunchError);
 
     await mkdir(join(ctx.root, "articles", "premier-texte-a-verifier"));
-    ctx.nextTirage = tirage("T1", "Premier texte à vérifier");
+    ctx.nextDraw = drawResponse("T1", "Premier texte à vérifier");
     const taken = (await ctx.orch.draw()) as { id: string };
     await expect(ctx.orch.launch(taken.id, AGENT)).rejects.toThrow(/existe déjà/);
 
@@ -265,7 +266,7 @@ describe("orchestrator", () => {
     const ctx = await setup();
     ctx.templateDown = true;
     const before = await depotText(ctx);
-    ctx.nextTirage = tirage("T1", "Premier texte à vérifier");
+    ctx.nextDraw = drawResponse("T1", "Premier texte à vérifier");
     const drawn = (await ctx.orch.draw()) as { id: string };
     await expect(ctx.orch.launch(drawn.id, AGENT)).rejects.toThrow(/modèle de prompt/);
     expect(await depotText(ctx)).toBe(before);
@@ -275,7 +276,7 @@ describe("orchestrator", () => {
 
   test("launch is exclusive under concurrency", async () => {
     const ctx = await setup();
-    ctx.nextTirage = tirage("T1", "Premier texte à vérifier");
+    ctx.nextDraw = drawResponse("T1", "Premier texte à vérifier");
     const drawn = (await ctx.orch.draw()) as { id: string };
     const results = await Promise.allSettled([ctx.orch.launch(drawn.id, AGENT), ctx.orch.launch(drawn.id, AGENT)]);
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
@@ -289,9 +290,9 @@ describe("orchestrator", () => {
 
   test("concurrent launches of different texts both land in DEPOT.md", async () => {
     const ctx = await setup();
-    ctx.nextTirage = tirage("A1", "Texte alpha");
+    ctx.nextDraw = drawResponse("A1", "Texte alpha");
     const a = (await ctx.orch.draw()) as { id: string };
-    ctx.nextTirage = tirage("B1", "Texte beta");
+    ctx.nextDraw = drawResponse("B1", "Texte beta");
     const b = (await ctx.orch.draw()) as { id: string };
     await Promise.all([ctx.orch.launch(a.id, AGENT), ctx.orch.launch(b.id, AGENT)]);
     const md = await depotText(ctx);
@@ -308,7 +309,7 @@ describe("orchestrator", () => {
     const orch = restart(ctx, {
       fetchImpl: (async (input: any) => {
         urls.push(String(input));
-        return Response.json(tirage("Z9", "Autre"));
+        return Response.json(drawResponse("Z9", "Autre"));
       }) as typeof fetch,
     });
     await orch.reconcile();
@@ -332,9 +333,9 @@ describe("orchestrator", () => {
   test("reconcile marks a run without pid as interrupted launch", async () => {
     const ctx = await setup();
     await saveRun(ctx.runsDir, makeRun("half-launched", "H1"));
-    await ctx.orch.reconcile();
-    const run = ctx.orch.snapshot().running.length;
-    expect(run).toBe(0);
+    const fresh = restart(ctx);
+    await fresh.reconcile();
+    expect(fresh.snapshot().running).toHaveLength(0);
     const stored = await storedRun(ctx, "half-launched");
     expect(stored.status).toBe("agent_failed");
     expect(stored.history.at(-1)?.note).toBe("lancement interrompu");
@@ -828,11 +829,187 @@ describe("orchestrator", () => {
       },
     });
     await failing.reconcile();
-    ctx.nextTirage = tirage("T1", "Premier texte à vérifier");
+    ctx.nextDraw = drawResponse("T1", "Premier texte à vérifier");
     const drawn = (await failing.draw()) as { id: string };
     await expect(failing.launch(drawn.id, AGENT)).rejects.toThrow(/spawn boom/);
     const run = failing.snapshot().rows.at(-1)?.run as RunRecord;
     expect(run.status).toBe("agent_failed");
     expect(await storedRun(ctx, run.slug)).toMatchObject({ status: "agent_failed" });
+  });
+  test("tick racing relaunch never leaves a live agent on a non-running run", async () => {
+    const ctx = await setup();
+    ctx.auditResults.push(failed);
+    const run = await launchText(ctx, "T1", "Premier texte à vérifier");
+    await finishAgent(ctx, run);
+    await ctx.orch.tick();
+    expect(runOf(ctx, run.slug).status).toBe("audit_failed");
+    const auditsBefore = ctx.audits.length;
+
+    for (let i = 0; i < 30; i++) {
+      // l'ancien code de sortie est encore sur disque quand le tick et la relance se croisent
+      await writeFile(run.exitPath, "0\n");
+      await Promise.all([ctx.orch.tick(), ctx.orch.relaunch(run.slug)]);
+      const after = runOf(ctx, run.slug);
+      expect(after.status).toBe("running");
+      expect(after.pid).toBeDefined();
+      expect(ctx.alive.has(after.pid as number)).toBe(true);
+      expect(ctx.alive.size).toBe(1);
+      await ctx.orch.tick(); // un tick postérieur ne conclut pas non plus sur l'ancien code de sortie
+      expect(runOf(ctx, run.slug).status).toBe("running");
+      await ctx.orch.stop(run.slug);
+      expect(ctx.alive.size).toBe(0);
+    }
+    expect(ctx.audits).toHaveLength(auditsBefore);
+    expect(ctx.deposits).toHaveLength(0);
+  });
+
+  test("two concurrent relaunches start one agent", async () => {
+    const ctx = await setup();
+    ctx.auditResults.push(failed);
+    const run = await launchText(ctx, "T1", "Premier texte à vérifier");
+    await finishAgent(ctx, run);
+    await ctx.orch.tick();
+    const results = await Promise.allSettled([ctx.orch.relaunch(run.slug), ctx.orch.relaunch(run.slug)]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(ctx.launched).toHaveLength(2); // lancement initial + une seule relance
+  });
+
+  test("stop during the launch preparation starts no agent", async () => {
+    const ctx = await setup();
+    let stopping: Promise<void> | undefined;
+    const orch = restart(ctx, {
+      emit: (e) => {
+        // premier instantané où le run existe sans pid : le lancement est en préparation
+        const pending = e.type === "snapshot" && e.snapshot.running.find((r) => r.run.pid === undefined);
+        if (pending && !stopping) stopping = orch.stop(pending.run.slug);
+      },
+    });
+    await orch.reconcile();
+    const run = await launchText(ctx, "T1", "Premier texte à vérifier");
+    await stopping;
+    expect(stopping).toBeDefined();
+    expect(ctx.launched).toHaveLength(0);
+    expect(ctx.alive.size).toBe(0);
+    expect(run.status).toBe("agent_failed");
+    expect(runOf(ctx, run.slug).history.at(-1)?.note).toBe("arrêté");
+    expect((await storedRun(ctx, run.slug)).status).toBe("agent_failed");
+  });
+
+  test("stop right after the agent is spawned kills the fresh process", async () => {
+    const ctx = await setup();
+    let stopping: Promise<void> | undefined;
+    const orch = restart(ctx, {
+      launch: (cmd, logPath, exitPath, cwd) => {
+        const pid = ctx.deps.launch(cmd, logPath, exitPath, cwd);
+        // le pid n'est pas encore enregistré quand l'utilisateur clique « Arrêter »
+        stopping = orch.stop("premier-texte-a-verifier");
+        return pid;
+      },
+    });
+    await orch.reconcile();
+    const run = await launchText(ctx, "T1", "Premier texte à vérifier");
+    await stopping;
+    expect(ctx.launched).toHaveLength(1);
+    expect(ctx.stopped).toEqual([4242]); // tué une seule fois, avec le pid né pendant l'arrêt
+    expect(ctx.alive.size).toBe(0);
+    expect(runOf(ctx, run.slug).status).toBe("agent_failed");
+    expect((await storedRun(ctx, run.slug)).status).toBe("agent_failed");
+    await orch.tick();
+    expect(runOf(ctx, run.slug).status).toBe("agent_failed");
+  });
+
+  test("retryDeposit deposits only that run while the queue is paused", async () => {
+    const ctx = await setup();
+    const b = await launchText(ctx, "B1", "Texte beta");
+    const z = await launchText(ctx, "Z1", "Texte zeta");
+    const a = await launchText(ctx, "A1", "Texte alpha");
+    await finishAll(ctx, [b, z, a]);
+    ctx.depositOutcome = () => {
+      const call = ctx.deposits.length;
+      if (call === 1) return { status: "deposit_error", message: "boom" }; // beta
+      if (call === 2) return { status: "deposit_refused", message: "429", stopQueue: true }; // zeta : la file se suspend
+      return { status: "deposited", depotId: "dead0005" };
+    };
+    await ctx.orch.tick();
+    await ctx.orch.whenIdle();
+    expect(ctx.deposits.map((d) => d.run.slug)).toEqual([b.slug, z.slug]);
+    expect(ctx.orch.snapshot().queuePaused).toBe(true);
+    expect(runOf(ctx, a.slug).status).toBe("deposit_queued");
+
+    await ctx.orch.retryDeposit(b.slug);
+    await ctx.orch.whenIdle();
+    expect(ctx.deposits.map((d) => d.run.slug)).toEqual([b.slug, z.slug, b.slug]);
+    expect(runOf(ctx, b.slug).status).toBe("deposited");
+    expect(runOf(ctx, a.slug).status).toBe("deposit_queued"); // reste en attente
+    expect(runOf(ctx, z.slug).status).toBe("deposit_refused");
+    expect(ctx.orch.snapshot().queuePaused).toBe(true);
+
+    await ctx.orch.tick();
+    await ctx.orch.whenIdle();
+    expect(ctx.deposits).toHaveLength(3); // toujours suspendue
+
+    ctx.orch.resumeQueue();
+    await ctx.orch.whenIdle();
+    expect(ctx.deposits.map((d) => d.run.slug).at(-1)).toBe(a.slug);
+  });
+
+  test("retryDeposit goes ahead of the waiting queue", async () => {
+    const ctx = await setup();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let x: RunRecord | undefined;
+    const orch = restart(ctx, {
+      deposit: async (r, verification, opts) => {
+        ctx.deposits.push({ run: r, verification, replayed: opts.replayed });
+        if (r.slug === x?.slug) await gate; // x occupe la file le temps du test
+        const firstForB = ctx.deposits.filter((d) => d.run.slug === r.slug).length === 1 && r.textId === "B1";
+        return firstForB ? { status: "deposit_error", message: "boom" } : { status: "deposited", depotId: "id" + ctx.deposits.length + "00000" };
+      },
+    });
+    await orch.reconcile();
+    const b = await launchText(ctx, "B1", "Texte beta");
+    await finishAll(ctx, [b]);
+    await orch.tick();
+    await orch.whenIdle();
+    expect(runOf(ctx, b.slug).status).toBe("deposit_error");
+
+    x = await launchText(ctx, "X1", "Texte xi");
+    await finishAll(ctx, [x]);
+    await orch.tick();
+    await waitFor(() => ctx.deposits.length === 2); // x est en cours de dépôt
+    const a = await launchText(ctx, "A1", "Texte alpha");
+    await finishAll(ctx, [a]);
+    await orch.tick();
+    expect(runOf(ctx, a.slug).status).toBe("deposit_queued"); // attend derrière x
+
+    await orch.retryDeposit(b.slug);
+    release();
+    await orch.whenIdle();
+    expect(ctx.deposits.map((d) => d.run.slug)).toEqual([b.slug, x.slug, b.slug, a.slug]);
+  });
+
+  test("a second reconcile is refused and touches nothing", async () => {
+    const ctx = await setup();
+    const run = await launchText(ctx, "T1", "Premier texte à vérifier");
+    await finishAgent(ctx, run);
+    await saveRun(ctx.runsDir, { ...(await storedRun(ctx, run.slug)), status: "depositing", depositInFlight: true, depositAttempts: 1 });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const fresh = restart(ctx, {
+      deposit: async (r, verification, opts) => {
+        ctx.deposits.push({ run: r, verification, replayed: opts.replayed });
+        await gate;
+        return { status: "needs_check", message: "déjà déposé" };
+      },
+    });
+    await fresh.reconcile();
+    await waitFor(() => ctx.deposits.length === 1);
+    expect(runOf(ctx, run.slug).status).toBe("depositing");
+    await fresh.reconcile(); // relu depuis le disque, il remettrait le run en file et dépose une seconde fois
+    expect(runOf(ctx, run.slug).status).toBe("depositing");
+    release();
+    await fresh.whenIdle();
+    expect(ctx.deposits).toHaveLength(1);
+    expect(runOf(ctx, run.slug).status).toBe("needs_check");
   });
 });

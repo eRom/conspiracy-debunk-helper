@@ -142,6 +142,11 @@ export class Orchestrator {
   private depositingNow = new Set<string>();
   private notBefore = new Map<string, number>();
   private paused = false;
+  // Runs dont le dépôt a été relancé à la main : prioritaires, et seuls autorisés tant que la file est suspendue.
+  private forced = new Set<string>();
+  private reconciled = false;
+  // Compteur de lancements par run : un tick lancé avant une relance ne doit pas conclure sur le nouvel agent.
+  private generation = new Map<string, number>();
   private worker: Promise<void> | null = null;
   private ticking = false;
 
@@ -240,59 +245,76 @@ export class Orchestrator {
       depositAttempts: 0,
       history: [{ at: now, status: "running" }],
     };
+    // Un code de sortie resté d'un ancien essai ferait croire à une fin immédiate.
+    await unlink(run.exitPath).catch(() => {});
     this.runs.set(slug, run);
+    this.launching.add(slug); // synchrone avec runs.set : aucun tick ne voit le run sans ce verrou
     this.drawn.delete(textId);
     if (this.currentDraw && "id" in this.currentDraw && this.currentDraw.id === textId) this.currentDraw = null;
 
-    await this.startAgent(run, buildAgentCommand(preset, buildPrompt(slug)));
-    return this.runs.get(slug) as RunRecord;
-  }
-
-  /** Enregistre le run sans pid, lance l'agent détaché, puis enregistre le pid. */
-  private async startAgent(run: RunRecord, cmd: string[]): Promise<void> {
-    const { slug } = run;
-    this.launching.add(slug);
     try {
-      this.offsets.delete(slug);
-      this.events.delete(slug);
-      await unlink(run.exitPath).catch(() => {});
-      await this.persist(slug);
-      this.emitSnapshot();
-      let pid: number;
-      try {
-        pid = this.deps.launch(cmd, run.logPath, run.exitPath, this.deps.root);
-      } catch (e) {
-        const reason = "lancement impossible : " + errorMessage(e);
-        await this.mutate(slug, null, (r) => ({ ...setStatus(r, "agent_failed", reason, this.deps.now()), endedAt: this.deps.now() }));
-        throw new LaunchError(reason);
-      }
-      await this.mutate(slug, null, (r) => ({ ...r, pid }));
+      await this.startAgent(run, buildAgentCommand(preset, buildPrompt(slug)));
     } finally {
       this.launching.delete(slug);
     }
+    return this.runs.get(slug) as RunRecord;
+  }
+
+  /**
+   * Enregistre le run sans pid, lance l'agent détaché, puis enregistre le pid.
+   * L'appelant tient le verrou `launching` (posé de façon synchrone avant tout await) pendant toute la durée.
+   */
+  private async startAgent(run: RunRecord, cmd: string[]): Promise<void> {
+    const { slug } = run;
+    this.generation.set(slug, (this.generation.get(slug) ?? 0) + 1);
+    this.offsets.delete(slug);
+    this.events.delete(slug);
+    await this.persist(slug);
+    this.emitSnapshot();
+    // Un stop() pendant la préparation a déjà marqué le run : rien ne doit partir.
+    if (this.runs.get(slug)?.status !== "running") return;
+    let pid: number;
+    try {
+      pid = this.deps.launch(cmd, run.logPath, run.exitPath, this.deps.root);
+    } catch (e) {
+      const reason = "lancement impossible : " + errorMessage(e);
+      await this.mutate(slug, ["running"], (r) => ({ ...setStatus(r, "agent_failed", reason, this.deps.now()), endedAt: this.deps.now() }));
+      throw new LaunchError(reason);
+    }
+    // Statut changé entre-temps (stop() pendant le lancement) : le processus tout juste né est tué, jamais orphelin.
+    const saved = await this.mutate(slug, ["running"], (r) => ({ ...r, pid }));
+    if (!saved) this.deps.stop(pid);
   }
 
   async relaunch(slug: string): Promise<RunRecord> {
     const run = this.runs.get(slug);
     if (!run) throw new Error("unknown run " + slug);
     if (!RELAUNCHABLE.includes(run.status)) throw new Error("run " + slug + " cannot be relaunched from " + run.status);
+    if (this.launching.has(slug)) throw new Error("run " + slug + " is already launching");
     const preset = AGENT_PRESETS[run.agentId];
     if (!preset) throw new Error("unknown agent " + run.agentId);
     const cmd = buildAgentCommand(preset, buildPrompt(slug, run.lastAudit?.output), run.sessionId);
     const now = this.deps.now();
-    // Changement de statut synchrone : un second appel concurrent est refusé par le contrôle ci-dessus.
-    const next = await this.mutate(slug, RELAUNCHABLE, (r) => ({
-      ...setStatus(r, "running", "relance", now),
-      pid: undefined,
-      endedAt: undefined,
-      startedAt: now,
-      auditAttempts: 0,
-      nextAuditAt: undefined,
-      depositAttempts: 0,
-      depositInFlight: undefined,
-    }));
-    if (!next) throw new Error("run " + slug + " changed state during relaunch");
-    await this.startAgent(next, cmd);
+    // Verrou posé avant le premier await : ni un tick, ni un second relaunch ne s'intercalent.
+    this.launching.add(slug);
+    try {
+      // L'ancien code de sortie part AVANT le passage à running, sinon un tick le lirait comme la fin du nouvel agent.
+      await unlink(run.exitPath).catch(() => {});
+      const next = await this.mutate(slug, RELAUNCHABLE, (r) => ({
+        ...setStatus(r, "running", "relance", now),
+        pid: undefined,
+        endedAt: undefined,
+        startedAt: now,
+        auditAttempts: 0,
+        nextAuditAt: undefined,
+        depositAttempts: 0,
+        depositInFlight: undefined,
+      }));
+      if (!next) throw new Error("run " + slug + " changed state during relaunch");
+      await this.startAgent(next, cmd);
+    } finally {
+      this.launching.delete(slug);
+    }
     return this.runs.get(slug) as RunRecord;
   }
 
@@ -300,8 +322,8 @@ export class Orchestrator {
     const run = this.runs.get(slug);
     if (!run) throw new Error("unknown run " + slug);
     if (run.status !== "running") throw new Error("run " + slug + " is not running");
-    if (this.launching.has(slug)) throw new Error("run " + slug + " is still launching");
-    this.deps.stop(run.pid);
+    // Pendant un lancement le pid peut ne pas exister encore : startAgent tue alors le processus dès sa naissance.
+    if (run.pid !== undefined) this.deps.stop(run.pid);
     const now = this.deps.now();
     await this.mutate(slug, ["running"], (r) => ({ ...setStatus(r, "agent_failed", "arrêté", now), endedAt: now }));
   }
@@ -326,11 +348,13 @@ export class Orchestrator {
     // Un 202 ou une main demandée en plein envoi peuvent avoir laissé partir la requête : le rejeu le sait.
     const mayHavePosted = run.status === "deposit_unclear" || run.depositInFlight === true;
     this.notBefore.delete(slug);
-    this.paused = false; // geste explicite sur ce run : la file reprend
-    await this.mutate(slug, DEPOSIT_RETRYABLE, (r) => ({
+    // Ce run passe en tête, même file suspendue ; seul resumeQueue() relance les autres.
+    this.forced.add(slug);
+    const queued = await this.mutate(slug, DEPOSIT_RETRYABLE, (r) => ({
       ...setStatus(r, "deposit_queued", "nouvel essai de dépôt", this.deps.now()),
       depositInFlight: mayHavePosted ? true : undefined,
     }));
+    if (!queued) this.forced.delete(slug);
     this.pump();
   }
 
@@ -346,7 +370,7 @@ export class Orchestrator {
   }
 
   private pump(): void {
-    if (this.paused || this.worker) return;
+    if (this.worker || (this.paused && this.forced.size === 0)) return;
     this.worker = this.runQueue()
       .catch((e) => console.error("deposit queue failed: " + errorMessage(e)))
       .finally(() => {
@@ -357,14 +381,23 @@ export class Orchestrator {
   private nextQueued(): RunRecord | undefined {
     const now = this.deps.now();
     return [...this.runs.values()]
-      .filter((r) => r.status === "deposit_queued" && (this.notBefore.get(r.slug) ?? 0) <= now)
-      .sort((a, b) => (a.history.at(-1)?.at ?? 0) - (b.history.at(-1)?.at ?? 0))[0];
+      .filter(
+        (r) =>
+          r.status === "deposit_queued" &&
+          (this.notBefore.get(r.slug) ?? 0) <= now &&
+          // file suspendue : seuls les nouveaux essais demandés explicitement passent
+          (!this.paused || this.forced.has(r.slug)),
+      )
+      .sort(
+        (a, b) =>
+          Number(this.forced.has(b.slug)) - Number(this.forced.has(a.slug)) ||
+          (a.history.at(-1)?.at ?? 0) - (b.history.at(-1)?.at ?? 0),
+      )[0];
   }
 
   /** File unique : un dépôt à la fois, jusqu'à épuisement ou pause. */
   private async runQueue(): Promise<void> {
     for (;;) {
-      if (this.paused) return;
       const next = this.nextQueued();
       if (!next) return;
       this.depositingNow.add(next.slug);
@@ -372,6 +405,7 @@ export class Orchestrator {
         await this.depositOne(next.slug);
       } finally {
         this.depositingNow.delete(next.slug);
+        this.forced.delete(next.slug);
       }
     }
   }
@@ -475,12 +509,16 @@ export class Orchestrator {
   private async followAgent(slug: string): Promise<void> {
     const run = this.runs.get(slug);
     if (!run) return;
+    const generation = this.generation.get(slug);
+    const superseded = () => this.launching.has(slug) || this.generation.get(slug) !== generation;
     await this.readLog(run, false);
     // Vivant d'abord, code ensuite : le shell écrit le code avant de mourir, l'ordre inverse raterait ce cas.
     const alive = this.deps.isAlive(run.pid);
     const code = await readExitCode(run.exitPath);
     if (code === null && alive) return;
+    if (superseded()) return;
     await this.readLog(run, true);
+    if (superseded()) return;
 
     const now = this.deps.now();
     if (code === null) {
@@ -492,6 +530,7 @@ export class Orchestrator {
       await this.mutate(slug, ["running"], (r) => ({ ...setStatus(r, "auditing", "agent terminé", now), endedAt: now }));
     } else {
       const tail = await logTail(run.logPath);
+      if (superseded()) return;
       await this.mutate(slug, ["running"], (r) => ({
         ...setStatus(r, "agent_failed", "code de sortie " + code + (tail ? "\n" + tail : ""), now),
         endedAt: now,
@@ -608,7 +647,19 @@ export class Orchestrator {
 
   // ---------------------------------------------------------------- reprise
 
+  /** Une seule fois par instance : un second appel remplacerait l'état mémoire en plein vol. */
   async reconcile(): Promise<void> {
+    if (this.reconciled) return;
+    this.reconciled = true;
+    try {
+      await this.doReconcile();
+    } catch (e) {
+      this.reconciled = false; // lecture impossible : on pourra réessayer
+      throw e;
+    }
+  }
+
+  private async doReconcile(): Promise<void> {
     this.runs = new Map((await loadRuns(this.deps.runsDir)).map((r) => [r.slug, r]));
     await this.refreshDepot();
     const now = this.deps.now();

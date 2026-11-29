@@ -229,6 +229,21 @@ describe("follow-up list", () => {
     expect(unsafe).not.toContain(link);
   });
 
+  test("a published row links to its Conspiracy Debunk page instead of Conspiracy Watch", () => {
+    const cw = "https://www.conspiracywatch.info/la-pensee-a-lere-du-ragot-planetaire.html";
+    const page = 'href="https://conspiracydebunk.info/articles/la-pensee-a-lere-du-ragot-planetaire/"';
+    const label = 'aria-label="Voir la vérification publiée sur Conspiracy Debunk"';
+    const historical = renderFollow(state({ snapshot: snapshot({ rows: [row({ depotStatus: "done", depotId: "d43c2a89", url: cw, published: true })] }) }));
+    expect(historical).toContain(page);
+    expect(historical).toContain(label);
+    expect(historical).not.toContain('href="' + cw + '"');
+    const withoutNumber = renderFollow(state({ snapshot: snapshot({ rows: [row({ depotStatus: "done", run: run("published", { url: cw }) })] }) }));
+    expect(withoutNumber).toContain(page);
+    const deposited = renderFollow(state({ snapshot: snapshot({ rows: [row({ depotStatus: "done", depotId: "d43c2a89", run: run("deposited", { url: cw }) })] }) }));
+    expect(deposited).toContain('href="' + cw + '"');
+    expect(deposited).toContain('aria-label="Ouvrir sur Conspiracy Watch"');
+  });
+
   test("incomplete audit offers deposit anyway, deposit error offers deposit retry", () => {
     const html = renderFollow(state({ snapshot: snapshot({ rows: [row({ run: run("audit_incomplete") }), row({ folder: "articles/b/", run: run("deposit_error", { slug: "b", folder: "articles/b/" }) })] }) }));
     expect(html).toContain("Déposer quand même");

@@ -48,6 +48,19 @@ export function slugOfFolder(folder: string): string | null {
   return /^articles\/([^/]+)\/?$/.exec(folder)?.[1] ?? null;
 }
 
+// Site Conspiracy Debunk : même valeur que CONFIG.siteBase, que le navigateur ne peut pas importer (config.ts dépend de node).
+const DEBUNK_SITE = "https://conspiracydebunk.info";
+
+/**
+ * Page Conspiracy Debunk d'un texte de Conspiracy Watch, construite comme le site le fait (participer.js, fonction fiche) :
+ * une notice devient /fiches/notice-<slug>/, un article /articles/<slug>/. Null pour une adresse hors Conspiracy Watch.
+ */
+export function debunkPageUrl(url: string): string | null {
+  const m = /conspiracywatch\.info\/(notice\/)?([^/?#]+?)(?:\.html)?\/?(?:[?#].*)?$/.exec(url);
+  if (!m) return null;
+  return DEBUNK_SITE + (m[1] ? "/fiches/notice-" + m[2] + "/" : "/articles/" + m[2] + "/");
+}
+
 const capitalize = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
 /** Nom court d'un préréglage : « Opus » pour un agent claude, « agy » pour agy. */

@@ -4,6 +4,7 @@ import {
   STATUS_VIEW,
   agentChoiceLabel,
   agentName,
+  debunkPageUrl,
   detailText,
   drawMeta,
   formatDuration,
@@ -218,9 +219,14 @@ function followRow(row: DeskRow, agents: DeskSnapshot["agents"]): string {
   const verification = actions.includes("verification") ? actionButton("verification", "link") : "";
   const buttons = actions.filter((action) => action !== "verification" && action !== "stop").map((action) => actionButton(action, "pill")).join("");
   const url = row.run?.url ?? row.url;
+  // Publié : le lien mène à la vérification publiée sur Conspiracy Debunk ; sinon au texte d'origine sur Conspiracy Watch.
+  const published = row.published || row.run?.status === "published";
+  const debunkUrl = published && url ? debunkPageUrl(url) : null;
+  const target = debunkUrl ?? url;
+  const linkLabel = debunkUrl ? "Voir la vérification publiée sur Conspiracy Debunk" : "Ouvrir sur Conspiracy Watch";
   const link =
-    url && isWebUrl(url)
-      ? ' <a class="ext" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer" aria-label="Ouvrir sur Conspiracy Watch" title="Ouvrir sur Conspiracy Watch">↗</a>'
+    target && isWebUrl(target)
+      ? ' <a class="ext" href="' + esc(target) + '" target="_blank" rel="noopener noreferrer" aria-label="' + linkLabel + '" title="' + linkLabel + '">↗</a>'
       : "";
   const id = row.depotId.trim() === "" || row.depotId.trim().toUpperCase() === "NA" ? "-" : row.depotId.trim();
   return (

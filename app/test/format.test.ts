@@ -6,6 +6,7 @@ import {
   STATUS_VIEW,
   agentName,
   countLabel,
+  debunkPageUrl,
   detailText,
   formatDuration,
   mineCounters,
@@ -191,5 +192,21 @@ describe("agent feed", () => {
       { kind: "text", text: "Je lis la page." },
     ]);
     expect(shown.map((e) => e.kind)).toEqual(["tool", "text"]);
+  });
+});
+
+describe("Conspiracy Debunk page", () => {
+  test("an article maps to the site page built the way participer.js builds it", () => {
+    expect(debunkPageUrl("https://www.conspiracywatch.info/conspire-theme-de-l-edition-2008-du-festival-transmediale-de-berlin_a98.html")).toBe(
+      "https://conspiracydebunk.info/articles/conspire-theme-de-l-edition-2008-du-festival-transmediale-de-berlin_a98/",
+    );
+    expect(debunkPageUrl("https://www.conspiracywatch.info/la-pensee-a-lere-du-ragot-planetaire.html")).toBe(
+      "https://conspiracydebunk.info/articles/la-pensee-a-lere-du-ragot-planetaire/",
+    );
+  });
+
+  test("a notice maps to its fiche, and an address outside Conspiracy Watch maps to nothing", () => {
+    expect(debunkPageUrl("https://www.conspiracywatch.info/notice/juan-branco")).toBe("https://conspiracydebunk.info/fiches/notice-juan-branco/");
+    expect(debunkPageUrl("https://example.org/x.html")).toBeNull();
   });
 });

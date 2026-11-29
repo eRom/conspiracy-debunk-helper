@@ -164,6 +164,8 @@ export class Orchestrator {
   private currentDraw: DrawnText | { finished: true } | null = null;
   private site: { total: number; deposes: number; restants: number } | null = null;
   private publishedUrls = new Set<string>();
+  // Contributeur de chaque adresse publiée (sans espaces autour), pour reconnaître nos propres dépôts.
+  private publishers = new Map<string, string>();
   private depotRows: DepotRow[] = [];
   private missionUrls = new Map<string, string>();
 
@@ -878,6 +880,22 @@ export class Orchestrator {
 
   // ---------------------------------------------------------------- site
 
+  /**
+   * Un dépôt resté ambigu dont l'article est publié : sous notre pseudo il a bien eu lieu (numéro inconnu, DEPOT.md garde NA),
+   * sous un autre nom quelqu'un nous a devancés.
+   */
+  private async settleByPublication(run: RunRecord): Promise<void> {
+    const publisher = this.publishers.get(run.url) ?? "";
+    const mine = publisher === CONFIG.pseudo;
+    const note = mine ? "publié sous " + CONFIG.pseudo + " : le dépôt a bien eu lieu" : "publié par " + (publisher || "un autre contributeur");
+    const done = await this.mutate(run.slug, MAYBE_DEPOSITED, (r) => ({
+      ...setStatus(r, mine ? "published" : "conflict", note, this.deps.now()),
+      depositInFlight: false,
+      siteMessage: mine ? undefined : note,
+    }));
+    if (done) this.log("published exit slug=" + run.slug + " status=" + done.status + " contributor=" + (publisher || "-"));
+  }
+
   /** Relit l'état du site et les publications ; ne lève jamais à cause du site. */
   async refreshPublished(): Promise<void> {
     try {
@@ -888,6 +906,7 @@ export class Orchestrator {
     try {
       const items = await fetchPublished(this.deps.fetchImpl);
       this.publishedUrls = new Set(items.map((i) => i.url));
+      this.publishers = new Map(items.map((i) => [i.url, String(i.contributeur ?? "").trim()]));
     } catch {
       // on garde la dernière liste connue
     }
@@ -896,6 +915,8 @@ export class Orchestrator {
       for (const run of [...this.runs.values()]) {
         if (run.status === "deposited" && run.depotId && isRealDepotId(run.depotId) && this.publishedUrls.has(run.url)) {
           await this.mutate(run.slug, ["deposited"], (r) => setStatus(r, "published", undefined, this.deps.now()));
+        } else if (MAYBE_DEPOSITED.includes(run.status) && !this.depositingNow.has(run.slug) && this.publishedUrls.has(run.url)) {
+          await this.settleByPublication(run);
         }
       }
     } catch (e) {
@@ -925,8 +946,9 @@ export class Orchestrator {
     const rows: DeskRow[] = this.depotRows.map((row) => {
       const run = runsByFolder.get(trimSlash(row.folder));
       const url = run?.url ?? this.missionUrls.get(trimSlash(row.folder));
+      // Un run « publié » compte même sans numéro connu (publication constatée sous notre pseudo, DEPOT.md à NA).
       const published =
-        isRealDepotId(row.depotId) && (run?.status === "published" || (url !== undefined && this.publishedUrls.has(url)));
+        run?.status === "published" || (isRealDepotId(row.depotId) && url !== undefined && this.publishedUrls.has(url));
       return {
         title: row.title,
         folder: row.folder,
@@ -949,7 +971,7 @@ export class Orchestrator {
     return {
       site: this.site,
       mine: {
-        deposited: rows.filter((r) => isRealDepotId(r.depotId)).length,
+        deposited: rows.filter((r) => isRealDepotId(r.depotId) || r.run?.status === "published").length,
         published: rows.filter((r) => r.published).length,
       },
       draw: this.currentDraw,

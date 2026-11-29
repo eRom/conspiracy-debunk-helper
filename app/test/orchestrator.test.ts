@@ -1556,3 +1556,60 @@ describe("manual depot id", () => {
     expect(runOf(ctx, run.slug).status).toBe("needs_check");
   });
 });
+
+describe("publication exit from an ambiguous deposit", () => {
+  async function ambiguousRun(ctx: Ctx, status: "needs_check" | "deposit_unclear", id = "T1", title = "Premier texte à vérifier") {
+    ctx.depositOutcome = () => ({ status, message: "réponse ambiguë" });
+    const run = await launchText(ctx, id, title);
+    await finishAgent(ctx, run);
+    await ctx.orch.tick();
+    await ctx.orch.whenIdle();
+    return run;
+  }
+  const publishedBy = (run: RunRecord, contributeur: string) => [
+    { titre: run.title, url: run.url, date_publication: "2026-11-30", contributeur },
+  ];
+
+  for (const status of ["needs_check", "deposit_unclear"] as const) {
+    test(status + " published under our own pseudo becomes published and counts as deposited", async () => {
+      const ctx = await setup();
+      const run = await ambiguousRun(ctx, status);
+      const before = await depotText(ctx);
+      const baseline = ctx.orch.snapshot().mine;
+      ctx.published = publishedBy(run, " " + CONFIG.pseudo + " ");
+      await ctx.orch.refreshPublished();
+
+      const after = runOf(ctx, run.slug);
+      expect(after.status).toBe("published");
+      expect(after.depositInFlight).toBe(false);
+      expect(after.history.at(-1)).toMatchObject({ status: "published", note: "publié sous " + CONFIG.pseudo + " : le dépôt a bien eu lieu" });
+      expect((await storedRun(ctx, run.slug)).status).toBe("published");
+      // le numéro reste inconnu : rien n'est inventé dans DEPOT.md
+      expect(await depotText(ctx)).toBe(before);
+      const snap = ctx.orch.snapshot();
+      expect(snap.rows.find((r) => r.folder === run.folder)).toMatchObject({ published: true, depotId: "NA" });
+      expect(snap.mine).toEqual({ deposited: baseline.deposited + 1, published: baseline.published + 1 });
+    });
+  }
+
+  test("an ambiguous deposit published by someone else is a conflict naming the contributor", async () => {
+    const ctx = await setup();
+    const run = await ambiguousRun(ctx, "needs_check");
+    const baseline = ctx.orch.snapshot().mine;
+    ctx.published = publishedBy(run, "Motokiyo");
+    await ctx.orch.refreshPublished();
+    const after = runOf(ctx, run.slug);
+    expect(after.status).toBe("conflict");
+    expect(after.siteMessage).toBe("publié par Motokiyo");
+    expect(after.history.at(-1)?.note).toBe("publié par Motokiyo");
+    expect(ctx.orch.snapshot().mine).toEqual(baseline);
+  });
+
+  test("an ambiguous deposit whose article is not published stays as it is", async () => {
+    const ctx = await setup();
+    const run = await ambiguousRun(ctx, "deposit_unclear");
+    ctx.published = [{ titre: "Autre", url: "https://www.conspiracywatch.info/autre.html", date_publication: "2026-11-30", contributeur: CONFIG.pseudo }];
+    await ctx.orch.refreshPublished();
+    expect(runOf(ctx, run.slug)).toMatchObject({ status: "deposit_unclear", depositInFlight: true });
+  });
+});

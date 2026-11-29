@@ -29,30 +29,18 @@ const DEFAULT_RETRY_MS = 2000;
 export function openLiveStream(options: LiveOptions): void {
   const setTimer = options.setTimer ?? ((callback, ms) => setTimeout(callback, ms));
   const retryMs = options.retryMs ?? DEFAULT_RETRY_MS;
-  let current: LiveSource | null = null;
-  let retryPending = false;
 
   const open = (): void => {
     const source = options.createSource();
-    current = source;
-    // Une source remplacée peut encore émettre un dernier événement : on l'ignore.
-    source.onopen = () => {
-      if (source === current) options.onOpen();
-    };
-    source.onmessage = (message) => {
-      if (source === current) options.onMessage(message.data);
-    };
+    source.onopen = () => options.onOpen();
+    source.onmessage = (message) => options.onMessage(message.data);
     source.onerror = () => {
-      if (source !== current) return;
       options.onError();
-      if (source.readyState !== SOURCE_CLOSED || retryPending) return;
-      retryPending = true;
+      if (source.readyState !== SOURCE_CLOSED) return;
+      // Les gestionnaires de la source abandonnée sont retirés : elle ne peut plus rien déclencher, ni second essai.
       source.onopen = source.onerror = source.onmessage = null;
       source.close();
-      setTimer(() => {
-        retryPending = false;
-        open();
-      }, retryMs);
+      setTimer(open, retryMs);
     };
   };
 

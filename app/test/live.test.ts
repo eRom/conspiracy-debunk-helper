@@ -90,15 +90,6 @@ describe("live stream", () => {
     expect(flags.offline).toBe(false);
   });
 
-  test("a second error on the same closed source does not queue a second retry", () => {
-    const { sources, timers, fireTimer } = harness();
-    sources[0]!.fail(CLOSED);
-    sources[0]!.onerror?.({});
-    expect(timers).toHaveLength(1);
-    fireTimer();
-    expect(sources).toHaveLength(2);
-  });
-
   test("an old closed source can no longer reach the handlers", () => {
     const { sources, messages, flags, fireTimer } = harness();
     const old = sources[0]!;

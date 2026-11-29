@@ -229,19 +229,20 @@ describe("follow-up list", () => {
     expect(unsafe).not.toContain(link);
   });
 
-  test("a published row links to its Conspiracy Debunk page instead of Conspiracy Watch", () => {
+  test("every row links to Conspiracy Watch, and to Conspiracy Debunk only once published", () => {
     const cw = "https://www.conspiracywatch.info/la-pensee-a-lere-du-ragot-planetaire.html";
+    const watch = 'href="' + cw + '"';
     const page = 'href="https://conspiracydebunk.info/articles/la-pensee-a-lere-du-ragot-planetaire/"';
-    const label = 'aria-label="Voir la vérification publiée sur Conspiracy Debunk"';
-    const historical = renderFollow(state({ snapshot: snapshot({ rows: [row({ depotStatus: "done", depotId: "d43c2a89", url: cw, published: true })] }) }));
-    expect(historical).toContain(page);
-    expect(historical).toContain(label);
-    expect(historical).not.toContain('href="' + cw + '"');
+    const published = renderFollow(state({ snapshot: snapshot({ rows: [row({ depotStatus: "done", depotId: "d43c2a89", url: cw, published: true })] }) }));
+    expect(published).toContain(watch);
+    expect(published).toContain(page);
+    expect(published).toContain('aria-label="Voir la vérification publiée sur Conspiracy Debunk"');
     const withoutNumber = renderFollow(state({ snapshot: snapshot({ rows: [row({ depotStatus: "done", run: run("published", { url: cw }) })] }) }));
     expect(withoutNumber).toContain(page);
     const deposited = renderFollow(state({ snapshot: snapshot({ rows: [row({ depotStatus: "done", depotId: "d43c2a89", run: run("deposited", { url: cw }) })] }) }));
-    expect(deposited).toContain('href="' + cw + '"');
-    expect(deposited).toContain('aria-label="Ouvrir sur Conspiracy Watch"');
+    expect(deposited).toContain(watch);
+    expect(deposited).not.toContain(page);
+    expect(deposited).toContain('title="Pas encore publié sur Conspiracy Debunk"');
   });
 
   test("incomplete audit offers deposit anyway, deposit error offers deposit retry", () => {

@@ -222,19 +222,25 @@ function followRow(row: DeskRow, agents: DeskSnapshot["agents"]): string {
   const verification = actions.includes("verification") ? actionButton("verification", "link") : "";
   const buttons = actions.filter((action) => action !== "verification" && action !== "stop").map((action) => actionButton(action, "pill")).join("");
   const url = row.run?.url ?? row.url;
-  // Publié : le lien mène à la vérification publiée sur Conspiracy Debunk ; sinon au texte d'origine sur Conspiracy Watch.
+  // Deux liens à colonnes fixes : le texte d'origine (Conspiracy Watch) et sa vérification publiée (Conspiracy Debunk).
+  // La page Conspiracy Debunk n'existe qu'une fois l'article publié (404 avant) : en attendant, « debunk » reste estompé.
   const published = row.published || row.run?.status === "published";
-  const debunkUrl = published && url ? debunkPageUrl(url) : null;
-  const target = debunkUrl ?? url;
-  const linkLabel = debunkUrl ? "Voir la vérification publiée sur Conspiracy Debunk" : "Ouvrir sur Conspiracy Watch";
-  const link =
-    target && isWebUrl(target)
-      ? ' <a class="ext" href="' + esc(target) + '" target="_blank" rel="noopener noreferrer" aria-label="' + linkLabel + '" title="' + linkLabel + '">↗</a>'
+  const debunkUrl = url ? debunkPageUrl(url) : null;
+  const watch =
+    url && isWebUrl(url)
+      ? '<a class="link-watch" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer" aria-label="Ouvrir sur Conspiracy Watch" title="Ouvrir sur Conspiracy Watch">watch ↗</a>'
       : "";
+  const debunk = !debunkUrl
+    ? ""
+    : published
+      ? '<a class="link-debunk" href="' + esc(debunkUrl) + '" target="_blank" rel="noopener noreferrer" aria-label="Voir la vérification publiée sur Conspiracy Debunk" title="Voir la vérification publiée sur Conspiracy Debunk">debunk ↗</a>'
+      : '<span class="link-off" title="Pas encore publié sur Conspiracy Debunk">debunk</span>';
   const id = row.depotId.trim() === "" || row.depotId.trim().toUpperCase() === "NA" ? "-" : row.depotId.trim();
   return (
     '<div class="row row-follow"><div class="row-line">' + dot(state.tone) +
-    '<span class="cell-title">' + esc(row.title) + link + "</span>" +
+    '<span class="cell-title">' + esc(row.title) + "</span>" +
+    '<span class="cell-link">' + watch + "</span>" +
+    '<span class="cell-link">' + debunk + "</span>" +
     '<span class="cell-agent' + (row.run ? "" : " is-unknown") + '">' + esc(rowAgent(row, agents)) + "</span>" +
     '<span class="cell-date">' + esc(row.date) + "</span>" +
     '<span class="cell-id">' + esc(id) + "</span>" +

@@ -15,6 +15,7 @@
   --halo: calc(var(--grid) * 0.75);
   --ring: calc(var(--grid) * 0.375);
   --col-agent: calc(var(--grid) * 12);
+  --col-link: calc(var(--grid) * 18);
   --col-date: calc(var(--grid) * 22);
   --col-id: calc(var(--grid) * 22);
   --col-state: calc(var(--grid) * 32);
@@ -355,7 +356,7 @@ a:focus-visible {
 
 .row-line {
   display: grid;
-  grid-template-columns: var(--status-dot) minmax(0, 1fr) var(--col-agent) var(--col-date) var(--col-id) var(--col-state) var(--col-verify);
+  grid-template-columns: var(--status-dot) minmax(0, 1fr) var(--col-link) var(--col-link) var(--col-agent) var(--col-date) var(--col-id) var(--col-state) var(--col-verify);
   align-items: center;
   column-gap: var(--sp-3);
   min-height: var(--row-sidebar-h);
@@ -708,4 +709,38 @@ a:focus-visible {
 
 .field::placeholder {
   color: var(--label-placeholder);
+}
+
+/* ---------------------------------------------------------------- liens d'une ligne de suivi */
+
+/* Texte d'origine sur Conspiracy Watch, vérification publiée sur Conspiracy Debunk ; estompé tant que la page n'existe pas. */
+.cell-link {
+  font-size: var(--text-small);
+  white-space: nowrap;
+}
+
+.link-watch {
+  color: var(--accent-orange);
+}
+
+.link-debunk {
+  color: var(--accent-green);
+}
+
+/* Le survol souligne sans changer la teinte (la règle de lien générale passerait au bleu). */
+.link-watch:hover {
+  color: var(--accent-orange);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.link-debunk:hover {
+  color: var(--accent-green);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.link-off {
+  color: var(--label-4);
+  cursor: default;
 }

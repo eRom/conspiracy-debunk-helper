@@ -1,0 +1,10 @@
+# Les dossiers d'articles restent locaux : seul articles/ est publié, via .gitkeep
+articles/*
+!articles/.gitkeep
+
+# Artefacts Python et macOS
+__pycache__/
+.DS_Store
+
+# Réglages locaux Claude Code
+.claude/settings.local.json

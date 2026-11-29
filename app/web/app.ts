@@ -1,5 +1,6 @@
 import type { DeskEvent, DeskSnapshot } from "../src/orchestrator.ts";
 import type { ProgressEvent } from "../src/stream.ts";
+import { openLiveStream } from "./live.ts";
 import {
   applySnapshot,
   renderAlerts,
@@ -221,25 +222,27 @@ document.addEventListener("keydown", (event) => {
 // ---------------------------------------------------------------- direct
 
 function connect(): void {
-  const source = new EventSource("/api/events");
-  source.onopen = () => {
-    state.offline = false;
-    scheduleRender();
-  };
-  source.onerror = () => {
-    state.offline = true;
-    scheduleRender();
-  };
-  source.onmessage = (message) => {
-    const event = JSON.parse(message.data) as DeskEvent;
-    if (event.type === "snapshot") {
-      applySnapshot(state, event.snapshot);
-    } else if (event.event.kind !== "session") {
-      state.live[event.slug] = event.event;
-      if (state.panel?.slug === event.slug) refreshProgressSoon();
-    }
-    scheduleRender();
-  };
+  openLiveStream({
+    createSource: () => new EventSource("/api/events"),
+    onOpen: () => {
+      state.offline = false;
+      scheduleRender();
+    },
+    onError: () => {
+      state.offline = true;
+      scheduleRender();
+    },
+    onMessage: (data) => {
+      const event = JSON.parse(data) as DeskEvent;
+      if (event.type === "snapshot") {
+        applySnapshot(state, event.snapshot);
+      } else if (event.event.kind !== "session") {
+        state.live[event.slug] = event.event;
+        if (state.panel?.slug === event.slug) refreshProgressSoon();
+      }
+      scheduleRender();
+    },
+  });
 }
 
 async function start(): Promise<void> {

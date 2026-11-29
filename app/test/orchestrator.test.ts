@@ -1,13 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { copyFile, mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { buildAgentCommand, buildPrompt } from "../src/agents.ts";
 import type { AuditResult } from "../src/audit.ts";
 import { AGENT_PRESETS, CONFIG } from "../src/config.ts";
 import type { DepositOutcome } from "../src/deposit.ts";
 import { InvalidInputError, InvalidStateError, LaunchError, Orchestrator, UnknownRunError, type DeskEvent } from "../src/orchestrator.ts";
+import type { RunStatus } from "../src/runs.ts";
 import { appendDepotRow, parseDepot } from "../src/depot.ts";
 import { loadRuns, saveRun, type RunRecord } from "../src/runs.ts";
 
@@ -70,6 +71,9 @@ async function setup(settings?: { auditRetries?: number; auditRetryDelayMs?: num
     audits: [] as string[],
     auditResults: [] as AuditResult[],
     deposits: [] as Array<{ run: RunRecord; verification: string; replayed: boolean }>,
+    // Corbeille factice : chaque appel est noté ; `trashError` fait échouer le prochain appel.
+    trashed: [] as string[][],
+    trashError: null as Error | null,
     depositOutcome: (): DepositOutcome => ({ status: "deposited", depotId: "abcd1234" }),
     events: [] as DeskEvent[],
     nextPid: 4242,
@@ -119,6 +123,15 @@ async function setup(settings?: { auditRetries?: number; auditRetryDelayMs?: num
       ctx.deposits.push({ run, verification, replayed: opts.replayed });
       return ctx.depositOutcome();
     },
+    // Déplace vraiment les fichiers vers un dossier d'essai : ce qui part « à la corbeille » n'existe plus ensuite.
+    trash: async (paths) => {
+      if (ctx.trashError) throw ctx.trashError;
+      ctx.trashed.push(paths);
+      const bin = join(root, "trash-bin");
+      await mkdir(bin, { recursive: true });
+      for (const path of paths) await rename(path, join(bin, ctx.trashed.length + "-" + basename(path)));
+    },
+    logsDir: join(root, "logs"),
     emit: (e) => ctx.events.push(e),
     settings,
   };
@@ -1692,5 +1705,211 @@ describe("publication exit from an ambiguous deposit", () => {
     ctx.published = [{ titre: "Autre", url: "https://www.conspiracywatch.info/autre.html", date_publication: "2026-11-30", contributeur: CONFIG.pseudo }];
     await ctx.orch.refreshPublished();
     expect(runOf(ctx, run.slug)).toMatchObject({ status: "deposit_unclear", depositInFlight: true });
+  });
+});
+
+describe("abandon", () => {
+  const ABANDONABLE: RunStatus[] = ["agent_failed", "audit_failed", "audit_incomplete", "deposit_error", "deposit_refused", "conflict"];
+  const NOT_ABANDONABLE: RunStatus[] = [
+    "running",
+    "auditing",
+    "deposit_queued",
+    "depositing",
+    "awaiting_human",
+    "needs_check",
+    "deposit_unclear",
+    "deposited",
+    "published",
+  ];
+  const HISTORIC_SLUG = "boston-les-theories-conspirationnistes-fleurissent";
+
+  /** Pose un statut directement dans la mémoire de l'orchestrateur, sans passer par les transitions qui y mènent. */
+  function forceStatus(ctx: Ctx, slug: string, status: RunStatus) {
+    const runs = (ctx.orch as unknown as { runs: Map<string, RunRecord> }).runs;
+    runs.set(slug, { ...(runs.get(slug) as RunRecord), status });
+  }
+
+  /** Un run dont l'agent a échoué, avec tous les fichiers qu'un abandon doit retrouver. */
+  async function failedRun(ctx: Ctx, id = "T1", title = "Premier texte à vérifier") {
+    const run = await launchText(ctx, id, title);
+    await writeFile(run.logPath, "journal de l'agent\n");
+    await finishAgent(ctx, run, 1);
+    await ctx.orch.tick();
+    expect(runOf(ctx, run.slug).status).toBe("agent_failed");
+    const logs = join(ctx.root, "logs");
+    await mkdir(logs, { recursive: true });
+    const round = join(logs, "deposit-" + run.slug + "-2026-11-29T12-00-00-000Z.log");
+    await writeFile(round, "round\n");
+    return { run, round, logs };
+  }
+
+  test("abandoning a failed run trashes its traces, removes its DEPOT.md row and forgets it", async () => {
+    const ctx = await setup();
+    const lines: string[] = [];
+    ctx.deps.log = (line) => lines.push(line);
+    const { run, round, logs } = await failedRun(ctx);
+    // Le journal de dépôt d'un autre run au nom voisin n'est pas à nous.
+    const neighbour = join(logs, "deposit-" + run.slug + "-suite-2026-11-29T12-00-00-000Z.log");
+    await writeFile(neighbour, "autre run\n");
+
+    await ctx.orch.abandon(run.slug);
+
+    expect(ctx.trashed).toHaveLength(1);
+    expect(new Set(ctx.trashed[0])).toEqual(
+      new Set([join(ctx.root, "articles", run.slug), join(ctx.runsDir, run.slug + ".json"), run.logPath, run.exitPath, round]),
+    );
+    expect(existsSync(neighbour)).toBe(true);
+    expect(await depotText(ctx)).toBe(await FIXTURE_DEPOT);
+    const snapshot = ctx.orch.snapshot();
+    expect(snapshot.rows.some((r) => r.folder === run.folder)).toBe(false);
+    expect(snapshot.running.some((r) => r.run.slug === run.slug)).toBe(false);
+    expect(ctx.orch.progress(run.slug)).toEqual([]);
+    expect(lines).toContain("abandon slug=" + run.slug + " text=T1");
+    expect(ctx.events.at(-1)?.type).toBe("snapshot");
+  });
+
+  test("paths that do not exist are skipped and nothing is trashed when there is nothing left", async () => {
+    const ctx = await setup();
+    const run = await launchText(ctx, "T1", "Premier texte à vérifier");
+    await finishAgent(ctx, run, 1);
+    await ctx.orch.tick();
+    // Ni journal d'agent ni journaux de dépôt : seuls le dossier, le fichier du run et le code de sortie existent.
+    await ctx.orch.abandon(run.slug);
+    expect(new Set(ctx.trashed[0])).toEqual(
+      new Set([join(ctx.root, "articles", run.slug), join(ctx.runsDir, run.slug + ".json"), run.exitPath]),
+    );
+  });
+
+  for (const status of ABANDONABLE) {
+    test("a run in " + status + " can be abandoned", async () => {
+      const ctx = await setup();
+      const run = await launchText(ctx, "T1", "Premier texte à vérifier");
+      forceStatus(ctx, run.slug, status);
+      await ctx.orch.abandon(run.slug);
+      expect(ctx.orch.snapshot().rows.some((r) => r.run?.slug === run.slug)).toBe(false);
+    });
+  }
+
+  for (const status of NOT_ABANDONABLE) {
+    test("a run in " + status + " is refused and nothing is touched", async () => {
+      const ctx = await setup();
+      const run = await launchText(ctx, "T1", "Premier texte à vérifier");
+      forceStatus(ctx, run.slug, status);
+      const before = await depotText(ctx);
+      const error = await ctx.orch.abandon(run.slug).catch((e) => e);
+      expect(error).toBeInstanceOf(InvalidStateError);
+      expect(error.message).toContain(status);
+      expect(ctx.trashed).toEqual([]);
+      expect(await depotText(ctx)).toBe(before);
+      expect(existsSync(join(ctx.root, "abandoned.json"))).toBe(false);
+      expect(runOf(ctx, run.slug)).toBeDefined();
+    });
+  }
+
+  test("unknown runs and rows without a run are not found", async () => {
+    const ctx = await setup();
+    for (const slug of ["ghost", HISTORIC_SLUG]) {
+      const error = await ctx.orch.abandon(slug).catch((e) => e);
+      expect(error).toBeInstanceOf(UnknownRunError);
+    }
+    expect(ctx.trashed).toEqual([]);
+    expect(await depotText(ctx)).toBe(await FIXTURE_DEPOT);
+  });
+
+  test("the abandoned text is never drawn again, and a restart remembers it", async () => {
+    const ctx = await setup();
+    const { run } = await failedRun(ctx);
+    await ctx.orch.abandon(run.slug);
+
+    const urls: string[] = [];
+    const recordingFetch = (async (input: any) => {
+      if (String(input).includes("/api/tirage")) urls.push(decodeURIComponent(String(input)));
+      return Response.json(drawResponse("Z9", "Autre"));
+    }) as typeof fetch;
+    ctx.deps.fetchImpl = recordingFetch;
+    await ctx.orch.draw();
+    expect(urls.at(-1)).toContain("sauf=T1");
+
+    const reborn = restart(ctx, { fetchImpl: recordingFetch });
+    await reborn.reconcile();
+    await reborn.draw();
+    const excluded = (urls.at(-1) as string).split("sauf=")[1].split(",");
+    expect(excluded).toContain("T1");
+  });
+
+  test("an unreadable abandoned list is ignored at startup", async () => {
+    const ctx = await setup();
+    await writeFile(join(ctx.root, "abandoned.json"), "{pas du json");
+    const reborn = restart(ctx);
+    await expect(reborn.reconcile()).resolves.toBeUndefined();
+  });
+
+  test("a failing trash leaves the run and its DEPOT.md row, and a second attempt goes through", async () => {
+    const ctx = await setup();
+    const { run } = await failedRun(ctx);
+    const before = await depotText(ctx);
+    ctx.trashError = new Error("corbeille impossible (code 1) : boom");
+
+    const error = await ctx.orch.abandon(run.slug).catch((e) => e);
+    expect(error.message).toContain("boom");
+    expect(runOf(ctx, run.slug).status).toBe("agent_failed");
+    expect(await depotText(ctx)).toBe(before);
+    expect(ctx.trashed).toEqual([]);
+
+    ctx.trashError = null;
+    await ctx.orch.abandon(run.slug);
+    expect(ctx.orch.snapshot().rows.some((r) => r.run?.slug === run.slug)).toBe(false);
+    expect(await depotText(ctx)).toBe(await FIXTURE_DEPOT);
+  });
+
+  test("a failed DEPOT.md write keeps the run so the gesture can be retried", async () => {
+    const ctx = await setup();
+    const { run } = await failedRun(ctx);
+    const depotPath = join(ctx.root, "DEPOT.md");
+    // Les fichiers sont déjà à la corbeille quand l'écriture de DEPOT.md échoue : DEPOT.md devient un dossier.
+    ctx.deps.trash = async (paths) => {
+      ctx.trashed.push(paths);
+      await rename(depotPath, join(ctx.root, "DEPOT.md.saved"));
+      await mkdir(depotPath);
+    };
+    const error = await ctx.orch.abandon(run.slug).catch((e) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect(runOf(ctx, run.slug)).toBeDefined();
+
+    await rename(depotPath, join(ctx.root, "DEPOT.md.dir"));
+    await rename(join(ctx.root, "DEPOT.md.saved"), depotPath);
+    ctx.deps.trash = async () => {};
+    await ctx.orch.abandon(run.slug);
+    expect(await depotText(ctx)).toBe(await FIXTURE_DEPOT);
+    expect(ctx.orch.snapshot().rows.some((r) => r.run?.slug === run.slug)).toBe(false);
+  });
+
+  test("a second abandon or a relaunch while the first one is running is refused", async () => {
+    const ctx = await setup();
+    const { run } = await failedRun(ctx);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    ctx.deps.trash = async (paths) => {
+      await gate;
+      ctx.trashed.push(paths);
+    };
+    const first = ctx.orch.abandon(run.slug);
+    const second = await ctx.orch.abandon(run.slug).catch((e) => e);
+    const relaunch = await ctx.orch.relaunch(run.slug).catch((e) => e);
+    expect(second).toBeInstanceOf(InvalidStateError);
+    expect(relaunch).toBeInstanceOf(InvalidStateError);
+    release();
+    await first;
+    expect(ctx.trashed).toHaveLength(1);
+    expect(ctx.launched).toHaveLength(1);
+  });
+
+  test("the pending delay of the abandoned run is dropped from the persisted queue state", async () => {
+    const ctx = await setup();
+    const { run } = await failedRun(ctx);
+    (ctx.orch as unknown as { notBefore: Map<string, number> }).notBefore.set(run.slug, ctx.clock + MINUTE);
+    await ctx.orch.abandon(run.slug);
+    const state = JSON.parse(await readFile(join(ctx.root, "queue.json"), "utf8")) as { notBefore: Record<string, number> };
+    expect(state.notBefore[run.slug]).toBeUndefined();
   });
 });

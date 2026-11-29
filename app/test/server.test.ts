@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createEventBus, createServer, startDesk, type DeskApi } from "../src/server.ts";
+import { createEventBus, createServer, startDesk, trashPaths, type DeskApi } from "../src/server.ts";
 import { InvalidInputError, InvalidStateError, LaunchError, Orchestrator, UnknownRunError, type DeskEvent, type DeskSnapshot } from "../src/orchestrator.ts";
 import { saveRun, type RunRecord } from "../src/runs.ts";
 
@@ -49,6 +49,11 @@ function fakeOrchestrator() {
     retryDeposit: async (slug) => {
       unknown(slug);
       calls.push("retry " + slug);
+    },
+    abandon: async (slug) => {
+      if (slug === "ghost-run") throw new UnknownRunError(slug);
+      if (slug === "known-run") throw new InvalidStateError("le run known-run ne peut pas être abandonné depuis le statut « running »");
+      calls.push("abandon " + slug);
     },
     recordDepotId: async (slug, depotId) => {
       if (slug === "busy-run") throw new InvalidStateError("le dépôt de busy-run est en cours");
@@ -236,6 +241,37 @@ describe("api", () => {
     expect(calls).toEqual(["draw", "draw"]);
   });
 
+  test("abandon is 404 on an unknown run, 409 when refused, 200 when it goes through, and 500 when trashing fails", async () => {
+    const { orch, calls } = fakeOrchestrator();
+    const { base } = start(orch);
+    const unknownRun = await post(base + "/api/runs/ghost-run/abandon");
+    expect(unknownRun.status).toBe(404);
+    const refused = await post(base + "/api/runs/known-run/abandon");
+    expect(refused.status).toBe(409);
+    expect(((await refused.json()) as { error: string }).error).toContain("abandonné");
+    expect(calls).toEqual([]);
+    const done = await post(base + "/api/runs/failed-run/abandon");
+    expect(done.status).toBe(200);
+    expect(calls).toEqual(["abandon failed-run"]);
+    orch.abandon = async () => {
+      throw new Error("corbeille impossible (code 1) : boom");
+    };
+    const broken = await post(base + "/api/runs/failed-run/abandon");
+    expect(broken.status).toBe(500);
+    expect(((await broken.json()) as { error: string }).error).toContain("boom");
+    expect((await fetch(base + "/api/runs/failed-run/abandon")).status).toBe(405);
+  });
+
+  test("abandon sits behind the Host and Origin guard", async () => {
+    const { orch, calls } = fakeOrchestrator();
+    const { base } = start(orch);
+    const crossSite = await fetch(base + "/api/runs/failed-run/abandon", { method: "POST", headers: { origin: "https://evil.example" } });
+    expect(crossSite.status).toBe(403);
+    const rebinding = await fetch(base + "/api/runs/failed-run/abandon", { method: "POST", headers: { host: "evil.example" } });
+    expect(rebinding.status).toBe(403);
+    expect(calls).toEqual([]);
+  });
+
   test("an unexpected orchestrator error is a 500, not a 409", async () => {
     const { orch } = fakeOrchestrator();
     orch.stop = async () => {
@@ -282,6 +318,26 @@ async function readFrames(reader: ReadableStreamDefaultReader<Uint8Array>, count
   }
   return frames;
 }
+
+describe("trashPaths", () => {
+  async function fakeBin(script: string) {
+    const dir = await mkdtemp(join(tmpdir(), "desk-trash-"));
+    const bin = join(dir, "fake-trash");
+    await writeFile(bin, "#!/bin/sh\n" + script + "\n", { mode: 0o755 });
+    return { dir, bin };
+  }
+
+  test("hands every path to the binary as its own argument", async () => {
+    const { dir, bin } = await fakeBin('for a in "$@"; do echo "$a" >> "$(dirname "$0")/args.txt"; done');
+    await trashPaths(bin, ["/a b/one", "/two"]);
+    expect((await readFile(join(dir, "args.txt"), "utf8")).split("\n").filter(Boolean)).toEqual(["/a b/one", "/two"]);
+  });
+
+  test("rejects with the binary output when it fails", async () => {
+    const { bin } = await fakeBin("echo 'permission refusée' >&2; exit 1");
+    await expect(trashPaths(bin, ["/x"])).rejects.toThrow("permission refusée");
+  });
+});
 
 describe("events", () => {
   test("events stream starts with a snapshot, then relays each event", async () => {
@@ -341,6 +397,7 @@ function realOrchestratorOn(root: string, deposits: string[]) {
     isAlive: () => false,
     stop: () => {},
     audit: async () => ({ exitCode: 0, output: "OK", errors: [], warnings: [], quoteCheckSkipped: false }),
+    trash: async () => {},
     deposit: async (run) => {
       deposits.push(run.slug);
       return { status: "deposited", depotId: "abcd1234" };

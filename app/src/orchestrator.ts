@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, rmdir, stat, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, rename, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { auditVerdict, type AuditResult } from "./audit.ts";
 import {
@@ -18,6 +18,7 @@ import {
   formatDate,
   parseDepot,
   readDepot,
+  removeDepotRow,
   setDepotId,
   updateDepot,
   type DepotRow,
@@ -85,8 +86,14 @@ export type OrchestratorDeps = {
   emit: (e: DeskEvent) => void;
   // Journal d'exploitation (une ligne par événement) ; absent : aucun journal.
   log?: (line: string) => void;
+  // Envoie ces chemins à la corbeille du système (jamais de suppression définitive) ; rejette si la corbeille échoue.
+  trash: (paths: string[]) => Promise<void>;
+  // Dossier des journaux de round de dépôt (`deposit-<slug>-*.log`) ; absent : ils ne sont pas touchés.
+  logsDir?: string;
   // Fichier de l'état de la file (pause, délais du site) ; par défaut `queue.json` à côté de runsDir (CONFIG.dataDir).
   queueStatePath?: string;
+  // Textes abandonnés, jamais retirés au tirage ; par défaut `abandoned.json` à côté de runsDir.
+  abandonedPath?: string;
   // Les valeurs par défaut viennent de CONFIG (gelé, jamais modifié) ; les tests les surchargent ici.
   settings?: OrchestratorSettings;
 };
@@ -129,6 +136,8 @@ const RELAUNCHABLE: RunStatus[] = ["agent_failed", "audit_failed", "audit_incomp
 const DEPOSIT_RETRYABLE: RunStatus[] = ["deposit_error", "awaiting_human", "deposit_refused", "deposit_unclear"];
 // Dépôt peut-être parti, numéro inconnu : seuls états où l'on peut saisir le numéro à la main.
 const MAYBE_DEPOSITED: RunStatus[] = ["needs_check", "deposit_unclear"];
+// Rien n'a pu atteindre le site depuis ces états : le dossier et les traces peuvent être effacés.
+const ABANDONABLE: RunStatus[] = ["agent_failed", "audit_failed", "audit_incomplete", "deposit_error", "deposit_refused", "conflict"];
 const MAX_EVENTS_PER_RUN = 1000;
 const LOG_TAIL_LINES = 20;
 const LOG_TAIL_BYTES = 65_536;
@@ -174,6 +183,9 @@ export class Orchestrator {
   private events = new Map<string, ProgressEvent[]>();
 
   private launching = new Set<string>();
+  private abandoning = new Set<string>();
+  // Ids des textes abandonnés : exclus du tirage pour toujours (persistés dans abandoned.json).
+  private abandoned = new Set<string>();
   private auditing = new Set<string>();
   private depositingNow = new Set<string>();
   private notBefore = new Map<string, number>();
@@ -190,6 +202,7 @@ export class Orchestrator {
   private depotChain: Promise<void> = Promise.resolve();
   private saveChain: Promise<void> = Promise.resolve();
   private queueChain: Promise<void> = Promise.resolve();
+  private abandonedChain: Promise<void> = Promise.resolve();
   // Relectures des compteurs du site en cours : lancées sans attente, suivies pour que whenIdle() puisse les attendre.
   private readonly siteRefreshes = new Set<Promise<void>>();
   // Ordre des lectures de /api/etat : une lecture lente et plus ancienne ne doit pas écraser une lecture plus récente.
@@ -218,7 +231,7 @@ export class Orchestrator {
   // ---------------------------------------------------------------- tirage
 
   async draw(): Promise<DrawnText | { finished: true }> {
-    const exclude = [...new Set([...[...this.runs.values()].map((r) => r.textId), ...this.drawn.keys()])];
+    const exclude = [...new Set([...[...this.runs.values()].map((r) => r.textId), ...this.drawn.keys(), ...this.abandoned])];
     const result = await drawText(exclude, this.deps.fetchImpl, this.deps.now);
     this.log("finished" in result ? "draw finished" : "draw text=" + result.id);
     if (!("finished" in result)) this.drawn.set(result.id, result);
@@ -355,6 +368,7 @@ export class Orchestrator {
       throw new InvalidStateError("le run " + slug + " ne peut pas être relancé depuis le statut « " + run.status + " »");
     }
     if (this.launching.has(slug)) throw new InvalidStateError("le run " + slug + " est déjà en cours de lancement");
+    if (this.abandoning.has(slug)) throw new InvalidStateError("le run " + slug + " est en cours d'abandon");
     const preset = AGENT_PRESETS[run.agentId];
     if (!preset) throw new LaunchError("agent inconnu : " + run.agentId);
     // Des livrables déjà présents : la skill demanderait une confirmation qu'un agent sans terminal ne peut pas donner.
@@ -397,12 +411,82 @@ export class Orchestrator {
     this.log("stop slug=" + slug);
   }
 
+  /**
+   * Efface toute trace d'un article qui ne pourra jamais être vérifié (paywall, par exemple) : le texte n'est plus tiré,
+   * le dossier et les journaux partent à la corbeille, la ligne DEPOT.md disparaît. L'ordre permet de réessayer
+   * après un échec en cours de route : l'exclusion d'abord, les fichiers ensuite, la ligne et la mémoire en dernier.
+   */
+  async abandon(slug: string): Promise<void> {
+    const run = this.runs.get(slug);
+    if (!run) throw new UnknownRunError(slug);
+    if (!ABANDONABLE.includes(run.status)) {
+      throw new InvalidStateError("le run " + slug + " ne peut pas être abandonné depuis le statut « " + run.status + " »");
+    }
+    if (this.launching.has(slug) || this.depositingNow.has(slug) || this.auditing.has(slug) || this.abandoning.has(slug)) {
+      throw new InvalidStateError("le run " + slug + " est occupé (lancement, audit, dépôt ou abandon en cours)");
+    }
+    this.abandoning.add(slug); // synchrone avec les contrôles ci-dessus : un second abandon ou une relance sont refusés
+    try {
+      await this.rememberAbandoned(run.textId);
+      await this.saveChain; // un enregistrement du run encore en vol ne doit pas recréer son fichier après la corbeille
+      const paths = await this.abandonPaths(run);
+      if (paths.length > 0) await this.deps.trash(paths);
+      await this.writeDepot((md) => removeDepotRow(md, run.folder));
+      this.forget(run);
+      if (this.notBefore.delete(slug)) await this.saveQueueState();
+      this.log("abandon slug=" + slug + " text=" + run.textId);
+      this.emitSnapshot();
+    } finally {
+      this.abandoning.delete(slug);
+    }
+  }
+
+  /** Chemins existants à mettre à la corbeille : dossier de l'article, fichier du run, journaux de l'agent et des dépôts. */
+  private async abandonPaths(run: RunRecord): Promise<string[]> {
+    const { slug } = run;
+    const candidates = [join(this.deps.root, "articles", slug), join(this.deps.runsDir, slug + ".json"), run.logPath, run.exitPath];
+    if (this.deps.logsDir) {
+      // Horodatage ISO sans « : » ni « . » : le motif ne confond pas `mon-slug` avec `mon-slug-suite`.
+      const roundLog = new RegExp("^deposit-" + slug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "-\\d{4}-\\d{2}-\\d{2}T[\\d-]+Z\\.log$");
+      try {
+        for (const name of await readdir(this.deps.logsDir)) if (roundLog.test(name)) candidates.push(join(this.deps.logsDir, name));
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      }
+    }
+    const existing: string[] = [];
+    for (const path of new Set(candidates)) {
+      try {
+        await lstat(path);
+        existing.push(path);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      }
+    }
+    return existing;
+  }
+
+  /** Oublie un run abandonné : mémoire, tirage en cours et ligne DEPOT.md déjà retirée du fichier. */
+  private forget(run: RunRecord): void {
+    const { slug } = run;
+    this.runs.delete(slug);
+    this.events.delete(slug);
+    this.offsets.delete(slug);
+    this.generation.delete(slug);
+    this.forced.delete(slug);
+    this.drawn.delete(run.textId);
+    if (this.currentDraw && "id" in this.currentDraw && this.currentDraw.id === run.textId) this.currentDraw = null;
+    this.depotRows = this.depotRows.filter((row) => trimSlash(row.folder) !== trimSlash(run.folder));
+    this.missionUrls.delete(trimSlash(run.folder));
+  }
+
   // ---------------------------------------------------------------- dépôt
 
   async depositAnyway(slug: string): Promise<void> {
     const run = this.runs.get(slug);
     if (!run) throw new UnknownRunError(slug);
     if (run.status !== "audit_incomplete") throw new InvalidStateError("le run " + slug + " n'est pas en audit incomplet");
+    if (this.abandoning.has(slug)) throw new InvalidStateError("le run " + slug + " est en cours d'abandon");
     // Le texte déposé reste celui du dernier audit (verificationHash) : une retouche ultérieure repasse par l'audit.
     await this.mutate(slug, ["audit_incomplete"], (r) =>
       setStatus(r, "deposit_queued", "dépôt demandé malgré l'audit incomplet", this.deps.now()),
@@ -418,6 +502,7 @@ export class Orchestrator {
       throw new InvalidStateError("le dépôt du run " + slug + " ne peut pas être relancé depuis le statut « " + run.status + " »");
     }
     if (this.depositingNow.has(slug)) throw new InvalidStateError("le dépôt de " + slug + " est déjà en cours");
+    if (this.abandoning.has(slug)) throw new InvalidStateError("le run " + slug + " est en cours d'abandon");
     // Un 202 ou une main demandée en plein envoi peuvent avoir laissé partir la requête : le rejeu le sait.
     const mayHavePosted = run.status === "deposit_unclear" || run.depositInFlight === true;
     if (this.notBefore.delete(slug)) await this.saveQueueState();
@@ -485,6 +570,47 @@ export class Orchestrator {
     } catch (e) {
       this.log("queue state ignored: " + errorMessage(e));
     }
+  }
+
+  private get abandonedPath(): string {
+    return this.deps.abandonedPath ?? join(dirname(this.deps.runsDir), "abandoned.json");
+  }
+
+  private async loadAbandoned(): Promise<void> {
+    let raw: string;
+    try {
+      raw = await readFile(this.abandonedPath, "utf8");
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") this.log("abandoned texts unreadable: " + errorMessage(e));
+      return;
+    }
+    try {
+      const ids = (JSON.parse(raw) as { textIds?: unknown }).textIds;
+      this.abandoned = new Set(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : []);
+    } catch (e) {
+      this.log("abandoned texts ignored: " + errorMessage(e));
+    }
+  }
+
+  /** Ajoute le texte à la liste persistée (tmp + rename) ; contrairement à l'état de la file, un échec est levé : rien n'a encore été effacé. */
+  private async rememberAbandoned(textId: string): Promise<void> {
+    if (this.abandoned.has(textId)) return;
+    const next = this.abandonedChain.then(async () => {
+      const ids = [...this.abandoned, textId];
+      const path = this.abandonedPath;
+      const tmp = path + "." + process.pid + ".tmp";
+      try {
+        await mkdir(dirname(path), { recursive: true });
+        await writeFile(tmp, JSON.stringify({ textIds: ids }));
+        await rename(tmp, path);
+      } catch (e) {
+        await unlink(tmp).catch(() => {});
+        throw e;
+      }
+      this.abandoned = new Set(ids);
+    });
+    this.abandonedChain = next.catch(() => {});
+    await next;
   }
 
   /** Enregistre la pause et les délais ; les écritures sont sérialisées et un échec est journalisé, jamais levé. */
@@ -862,6 +988,7 @@ export class Orchestrator {
       (await loadRuns(this.deps.runsDir, (file, reason) => this.log("run file skipped: " + file + " (" + reason + ")"))).map((r) => [r.slug, r]),
     );
     await this.loadQueueState();
+    await this.loadAbandoned();
     await this.refreshDepot();
     const now = this.deps.now();
     for (const run of [...this.runs.values()]) {

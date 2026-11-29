@@ -15,6 +15,7 @@ export const CONFIG = Object.freeze({
     agy: "/Users/recarnot/.local/bin/agy",
     node: "/opt/homebrew/bin/node",
     python: "/opt/homebrew/bin/python3",
+    trash: "/usr/bin/trash",
   }),
   phiRunner: "/Users/recarnot/.claude/skills/phi-browser/scripts/runner.mjs",
   siteBase: "https://conspiracydebunk.info",

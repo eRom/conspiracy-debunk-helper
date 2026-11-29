@@ -17,6 +17,7 @@ export type DeskApi = Pick<
   | "stop"
   | "depositAnyway"
   | "retryDeposit"
+  | "abandon"
   | "recordDepotId"
   | "resumeQueue"
   | "progress"
@@ -54,7 +55,7 @@ export function createEventBus(): EventBus {
 
 const SLUG = /^[a-z0-9-]+$/;
 const PING_MS = 15_000;
-const RUN_ACTIONS = new Set(["relaunch", "stop", "deposit-anyway", "retry-deposit"]);
+const RUN_ACTIONS = new Set(["relaunch", "stop", "deposit-anyway", "retry-deposit", "abandon"]);
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 const fail = (status: number, error: string) => json({ error }, status);
@@ -155,6 +156,7 @@ async function runRoute(orch: DeskApi, req: Request, slug: string, action: strin
     if (action === "relaunch") await orch.relaunch(slug);
     else if (action === "stop") await orch.stop(slug);
     else if (action === "deposit-anyway") await orch.depositAnyway(slug);
+    else if (action === "abandon") await orch.abandon(slug);
     else await orch.retryDeposit(slug);
     return json({ ok: true });
   } catch (e) {
@@ -267,6 +269,13 @@ export async function startDesk(
   };
 }
 
+/** Met les chemins à la corbeille du système avec la commande `trash` ; rejette avec sa sortie si elle échoue. */
+export async function trashPaths(bin: string, paths: string[]): Promise<void> {
+  const proc = Bun.spawn([bin, ...paths], { stdout: "pipe", stderr: "pipe" });
+  const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  if (code !== 0) throw new Error("corbeille impossible (code " + code + ") : " + (err + out).trim());
+}
+
 /** Point d'entrée réel : orchestrateur câblé sur les vraies dépendances, tick et relecture du site programmés. */
 async function main() {
   const bus = createEventBus();
@@ -281,6 +290,8 @@ async function main() {
     stop: stopRun,
     audit: (slug) => runAudit(CONFIG.projectRoot, slug),
     deposit: (run, verification, depositOpts) => depositRun(run, verification, depositOpts),
+    trash: (paths) => trashPaths(CONFIG.bins.trash, paths),
+    logsDir: CONFIG.logsDir,
     emit: bus.emit,
     log: journal,
   });

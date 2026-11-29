@@ -8,6 +8,7 @@ import {
   formatDate,
   parseDepot,
   readDepot,
+  removeDepotRow,
   setDepotId,
   updateDepot,
 } from "../src/depot";
@@ -103,6 +104,29 @@ describe("depot (pure functions)", () => {
 
   test("setDepotId throws DepotRowNotFound for an unknown folder", () => {
     expect(() => setDepotId(md, "articles/inconnu/", "x")).toThrow(DepotRowNotFound);
+  });
+
+  test("removeDepotRow drops only the matching row, wherever it sits", () => {
+    const rows = parseDepot(md);
+    for (const target of [rows[0], rows[3], rows[rows.length - 1]]) {
+      const out = removeDepotRow(md, target.folder);
+      expect(parseDepot(out).map((r) => r.folder)).toEqual(rows.filter((r) => r !== target).map((r) => r.folder));
+      expect(out.split("\n")).toHaveLength(md.split("\n").length - 1);
+    }
+  });
+
+  test("removeDepotRow also drops the last row of a file without a final newline", () => {
+    const bare = md.replace(/\s+$/, "");
+    const rows = parseDepot(bare);
+    const out = removeDepotRow(bare, rows[rows.length - 1].folder);
+    expect(parseDepot(out)).toHaveLength(rows.length - 1);
+    expect(out.endsWith("\n")).toBe(false);
+  });
+
+  test("removeDepotRow matches the folder with or without its final slash and ignores an unknown one", () => {
+    const folder = "articles/boston-les-theories-conspirationnistes-fleurissent/";
+    expect(parseDepot(removeDepotRow(md, folder.slice(0, -1))).some((r) => r.folder === folder)).toBe(false);
+    expect(removeDepotRow(md, "articles/inconnu/")).toBe(md);
   });
 
   test("formatDate", () => {

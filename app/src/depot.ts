@@ -115,6 +115,22 @@ export function setDepotId(md: string, folder: string, depotId: string): string 
   throw new DepotRowNotFound(folder);
 }
 
+/**
+ * Retire la ligne portant ce dossier (avec ou sans « / » final) ; le reste du texte est inchangé.
+ * Une ligne absente n'est pas une erreur : le texte revient tel quel.
+ */
+export function removeDepotRow(md: string, folder: string): string {
+  const bare = (value: string) => value.replace(/\/+$/, "");
+  let next = md;
+  // De la fin vers le début : les positions des lignes précédentes restent valables.
+  for (const { line, spans } of dataLines(md).reverse()) {
+    if (bare(folderOf(line.text, spans)) !== bare(folder)) continue;
+    const end = line.start + line.text.length;
+    next = end < next.length ? next.slice(0, line.start) + next.slice(end + 1) : next.slice(0, Math.max(0, line.start - 1));
+  }
+  return next;
+}
+
 const pad = (n: number) => String(n).padStart(2, "0");
 
 /** JJ-MM-AAAA, en heure locale. */

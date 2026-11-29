@@ -32,10 +32,10 @@ La CLI [`skills`](https://skills.sh) installe depuis un chemin local :
 npx skills add ./skills/conspiracy-debunk -a claude-code antigravity
 ```
 
-Pour la skill seule, sans le reste du dépôt, une fois celui-ci publié sur GitHub :
+Pour la skill seule, sans le reste du dépôt :
 
 ```bash
-npx skills add <compte>/<dépôt> --skill conspiracy-debunk -a claude-code antigravity
+npx skills add eRom/conspiracy-debunk-helper --skill conspiracy-debunk -a claude-code antigravity
 ```
 
 Installée seule, la skill attend à la racine du projet où travaille l'agent : `PROTOCOLE.md`, `DEPOT.md` et un dossier `articles/`.

@@ -178,6 +178,8 @@ export class Orchestrator {
   private depotChain: Promise<void> = Promise.resolve();
   private saveChain: Promise<void> = Promise.resolve();
   private queueChain: Promise<void> = Promise.resolve();
+  // Relectures des compteurs du site en cours : lancées sans attente, suivies pour que whenIdle() puisse les attendre.
+  private readonly siteRefreshes = new Set<Promise<void>>();
 
   constructor(private readonly deps: OrchestratorDeps) {}
 
@@ -207,6 +209,7 @@ export class Orchestrator {
     if (!("finished" in result)) this.drawn.set(result.id, result);
     this.currentDraw = result;
     this.emitSnapshot();
+    this.refreshSiteSoon();
     return result;
   }
 
@@ -466,7 +469,7 @@ export class Orchestrator {
 
   /** Résolu quand le dépôt en cours (s'il y en a un) est terminé. */
   async whenIdle(): Promise<void> {
-    while (this.worker) await this.worker;
+    while (this.worker || this.siteRefreshes.size > 0) await (this.worker ?? Promise.all([...this.siteRefreshes]));
   }
 
   private pump(): void {
@@ -586,6 +589,7 @@ export class Orchestrator {
       await this.writeDepotId(done, outcome.depotId);
     }
     this.emitSnapshot();
+    this.refreshSiteSoon();
   }
 
   /** Raison pour laquelle le dépôt ne doit pas partir (texte retouché, ligne DEPOT.md plus à « done »), null s'il peut partir. */
@@ -863,6 +867,20 @@ export class Orchestrator {
       console.error("refreshPublished: " + errorMessage(e));
     }
     this.emitSnapshot();
+  }
+
+  /** Relit les compteurs du site sans attendre ni lever ; en cas d'échec, la dernière valeur connue reste affichée. */
+  private refreshSiteSoon(): void {
+    const refresh: Promise<void> = fetchSiteState(this.deps.fetchImpl)
+      .then((site) => {
+        this.site = site;
+        this.emitSnapshot();
+      })
+      .catch(() => {})
+      .finally(() => {
+        this.siteRefreshes.delete(refresh);
+      });
+    this.siteRefreshes.add(refresh);
   }
 
   // ---------------------------------------------------------------- lecture

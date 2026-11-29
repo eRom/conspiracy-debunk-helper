@@ -49,6 +49,7 @@ async function setup(settings?: { auditRetries?: number; auditRetryDelayMs?: num
     nextDraw: drawResponse("T1", "Premier texte à vérifier"),
     published: [] as Array<{ titre: string; url: string; date_publication: string; contributeur: string }>,
     siteDown: false,
+    etat: { total: 1381, deposes: 58, restants: 1323 },
     templateDown: false,
     launched: [] as Launched[],
     alive: new Set<number>(),
@@ -67,7 +68,7 @@ async function setup(settings?: { auditRetries?: number; auditRetryDelayMs?: num
     if (url.includes("/api/tirage")) return Response.json(ctx.nextDraw);
     if (url.includes("/api/etat")) {
       if (ctx.siteDown) return new Response("down", { status: 503 });
-      return Response.json({ total: 1381, deposes: 58, restants: 1323 });
+      return Response.json(ctx.etat);
     }
     if (url.includes("/api/publies")) {
       if (ctx.siteDown) return new Response("down", { status: 503 });
@@ -314,7 +315,8 @@ describe("orchestrator", () => {
     const urls: string[] = [];
     const orch = restart(ctx, {
       fetchImpl: (async (input: any) => {
-        urls.push(String(input));
+        // seuls les tirages comptent : la relecture des compteurs du site passe par le même fetch
+        if (String(input).includes("/api/tirage")) urls.push(String(input));
         return Response.json(drawResponse("Z9", "Autre"));
       }) as typeof fetch,
     });
@@ -1362,5 +1364,66 @@ describe("final wave: in-flight flag survives a relaunch (M2)", () => {
     expect(runOf(ctx, run.slug).depositInFlight).toBe(true);
     expect((await storedRun(ctx, run.slug)).depositInFlight).toBe(true);
     expect(ctx.deposits).toHaveLength(0);
+  });
+});
+
+describe("site counters follow deposits and draws", () => {
+  const latestSite = (ctx: Ctx) => {
+    const snapshots = ctx.events.filter((e) => e.type === "snapshot") as Array<Extract<DeskEvent, { type: "snapshot" }>>;
+    return snapshots.at(-1)!.snapshot.site;
+  };
+
+  async function depositOnce(ctx: Ctx) {
+    const run = await launchText(ctx, "T1", "Premier texte à vérifier");
+    await finishAgent(ctx, run);
+    await ctx.orch.tick();
+    await ctx.orch.whenIdle();
+    await ctx.orch.tick();
+    await ctx.orch.whenIdle();
+    return run;
+  }
+
+  test("after a deposit the latest snapshot carries the counters the site now reports", async () => {
+    const ctx = await setup();
+    await ctx.orch.refreshPublished();
+    expect(latestSite(ctx)).toEqual({ total: 1381, deposes: 58, restants: 1323 });
+    ctx.depositOutcome = () => {
+      ctx.etat = { total: 1381, deposes: 59, restants: 1322 };
+      return { status: "deposited", depotId: "abcd1234" };
+    };
+    const run = await depositOnce(ctx);
+    expect(runOf(ctx, run.slug).status).toBe("deposited");
+    expect(latestSite(ctx)).toEqual({ total: 1381, deposes: 59, restants: 1322 });
+    expect(ctx.orch.snapshot().site).toEqual({ total: 1381, deposes: 59, restants: 1322 });
+  });
+
+  test("a refused deposit refreshes the counters too", async () => {
+    const ctx = await setup();
+    ctx.depositOutcome = () => {
+      ctx.etat = { total: 1381, deposes: 60, restants: 1321 };
+      return { status: "deposit_error", message: "refusé" };
+    };
+    await depositOnce(ctx);
+    expect(latestSite(ctx)).toEqual({ total: 1381, deposes: 60, restants: 1321 });
+  });
+
+  test("after a draw the latest snapshot carries the counters the site now reports", async () => {
+    const ctx = await setup();
+    expect(ctx.orch.snapshot().site).toBeNull();
+    ctx.etat = { total: 1381, deposes: 61, restants: 1320 };
+    await ctx.orch.draw();
+    await ctx.orch.whenIdle();
+    expect(latestSite(ctx)).toEqual({ total: 1381, deposes: 61, restants: 1320 });
+  });
+
+  test("a failing /api/etat keeps the previous counters", async () => {
+    const ctx = await setup();
+    await ctx.orch.refreshPublished();
+    ctx.siteDown = true;
+    await depositOnce(ctx);
+    expect(ctx.orch.snapshot().site).toEqual({ total: 1381, deposes: 58, restants: 1323 });
+    await ctx.orch.draw();
+    await ctx.orch.whenIdle();
+    expect(latestSite(ctx)).toEqual({ total: 1381, deposes: 58, restants: 1323 });
   });
 });

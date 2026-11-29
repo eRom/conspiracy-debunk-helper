@@ -1,0 +1,143 @@
+import { readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+/**
+ * Ligne du tableau DEPOT.md. `folder` est donne sans les backticks
+ * (ex. `articles/x/`), `date` au format JJ-MM-AAAA.
+ */
+export type DepotRow = {
+  title: string;
+  folder: string;
+  date: string;
+  depotId: string;
+  status: string;
+};
+
+/** Aucune ligne du tableau ne porte ce dossier. */
+export class DepotRowNotFound extends Error {
+  constructor(folder: string) {
+    super(`no DEPOT.md row for folder ${folder}`);
+    this.name = "DepotRowNotFound";
+  }
+}
+
+const COLUMN_COUNT = 5;
+const DEPOT_ID_COLUMN = 3;
+
+type Line = { text: string; start: number };
+
+/** Decoupe le texte en lignes en gardant la position de depart de chacune. */
+function splitLines(md: string): Line[] {
+  const lines: Line[] = [];
+  let start = 0;
+  while (start <= md.length) {
+    const end = md.indexOf("\n", start);
+    if (end === -1) {
+      lines.push({ text: md.slice(start), start });
+      break;
+    }
+    lines.push({ text: md.slice(start, end), start });
+    start = end + 1;
+  }
+  return lines;
+}
+
+/** Bornes (relatives a la ligne) des cellules : entre deux `|` non echappes. */
+function cellSpans(line: string): { start: number; end: number }[] {
+  const pipes: number[] = [];
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] === "\\") i++;
+    else if (line[i] === "|") pipes.push(i);
+  }
+  const spans: { start: number; end: number }[] = [];
+  for (let i = 0; i + 1 < pipes.length; i++) spans.push({ start: pipes[i] + 1, end: pipes[i + 1] });
+  return spans;
+}
+
+const isTableLine = (line: string) => line.startsWith("|");
+
+const isSeparatorLine = (line: string) =>
+  cellSpans(line).every(({ start, end }) => /^\s*:?-+:?\s*$/.test(line.slice(start, end)));
+
+const unescapeCell = (raw: string) => raw.trim().replace(/\\\|/g, "|");
+const escapeCell = (value: string) => value.replace(/\r?\n/g, " ").replace(/\|/g, "\\|");
+const stripBackticks = (value: string) => value.replace(/^`+|`+$/g, "");
+
+/** Lignes de donnees du tableau (hors en-tete et separateur), avec leurs cellules. */
+function dataLines(md: string): { line: Line; spans: { start: number; end: number }[] }[] {
+  const tableLines = splitLines(md).filter((l) => isTableLine(l.text));
+  return tableLines
+    .slice(1) // en-tete
+    .filter((l) => !isSeparatorLine(l.text))
+    .map((line) => ({ line, spans: cellSpans(line.text) }))
+    .filter(({ spans }) => spans.length >= COLUMN_COUNT);
+}
+
+function folderOf(line: string, spans: { start: number; end: number }[]): string {
+  return stripBackticks(unescapeCell(line.slice(spans[1].start, spans[1].end)));
+}
+
+/** Lit les lignes du tableau de DEPOT.md. */
+export function parseDepot(md: string): DepotRow[] {
+  return dataLines(md).map(({ line, spans }) => {
+    const [title, , date, depotId, status] = spans
+      .slice(0, COLUMN_COUNT)
+      .map(({ start, end }) => unescapeCell(line.text.slice(start, end)));
+    return { title, folder: folderOf(line.text, spans), date, depotId, status };
+  });
+}
+
+/** Ajoute une ligne apres la derniere ligne du tableau ; le reste du texte est inchange. */
+export function appendDepotRow(md: string, row: DepotRow): string {
+  const tableLines = splitLines(md).filter((l) => isTableLine(l.text));
+  const last = tableLines[tableLines.length - 1];
+  if (!last) throw new Error("DEPOT.md has no table");
+  const rendered = `| ${escapeCell(row.title)} | \`${row.folder}\` | ${row.date} | ${row.depotId} | ${row.status} |`;
+  const insertAt = last.start + last.text.length;
+  return md.slice(0, insertAt) + "\n" + rendered + md.slice(insertAt);
+}
+
+/** Remplace uniquement la cellule depot_id de la ligne portant ce dossier. */
+export function setDepotId(md: string, folder: string, depotId: string): string {
+  for (const { line, spans } of dataLines(md)) {
+    if (folderOf(line.text, spans) !== folder) continue;
+    const cell = spans[DEPOT_ID_COLUMN];
+    const raw = line.text.slice(cell.start, cell.end);
+    const leading = raw.match(/^\s*/)?.[0] ?? " ";
+    const trailing = raw.match(/\s*$/)?.[0] ?? " ";
+    const from = line.start + cell.start;
+    const to = line.start + cell.end;
+    return md.slice(0, from) + leading + depotId + trailing + md.slice(to);
+  }
+  throw new DepotRowNotFound(folder);
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** JJ-MM-AAAA, en heure locale. */
+export function formatDate(d: Date): string {
+  return `${pad(d.getDate())}-${pad(d.getMonth() + 1)}-${d.getFullYear()}`;
+}
+
+const depotPath = (root: string) => join(root, "DEPOT.md");
+
+export function readDepot(root: string): Promise<string> {
+  return readFile(depotPath(root), "utf8");
+}
+
+/**
+ * Relit DEPOT.md, applique `mutate`, puis ecrit dans un fichier temporaire du meme
+ * dossier avant de le renommer : le fichier n'est jamais vu a moitie ecrit.
+ */
+export async function updateDepot(root: string, mutate: (md: string) => string): Promise<void> {
+  const target = depotPath(root);
+  const next = mutate(await readFile(target, "utf8"));
+  const tmp = join(root, `.DEPOT.md.${process.pid}.${crypto.randomUUID()}.tmp`);
+  try {
+    await writeFile(tmp, next, "utf8");
+    await rename(tmp, target);
+  } catch (error) {
+    await unlink(tmp).catch(() => {});
+    throw error;
+  }
+}

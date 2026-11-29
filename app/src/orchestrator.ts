@@ -882,12 +882,13 @@ export class Orchestrator {
 
   /**
    * Un dépôt resté ambigu dont l'article est publié : sous notre pseudo il a bien eu lieu (numéro inconnu, DEPOT.md garde NA),
-   * sous un autre nom quelqu'un nous a devancés.
+   * sous un autre nom quelqu'un nous a devancés. Contributeur absent ou vide : on ne sait pas, le run reste à clarifier.
    */
   private async settleByPublication(run: RunRecord): Promise<void> {
-    const publisher = this.publishers.get(run.url) ?? "";
-    const mine = publisher === CONFIG.pseudo;
-    const note = mine ? "publié sous " + CONFIG.pseudo + " : le dépôt a bien eu lieu" : "publié par " + (publisher || "un autre contributeur");
+    const publisher = (this.publishers.get(run.url) ?? "").trim();
+    if (!publisher) return;
+    const mine = publisher.toLowerCase() === CONFIG.pseudo.toLowerCase();
+    const note = mine ? "publié sous " + CONFIG.pseudo + " : le dépôt a bien eu lieu" : "publié par " + publisher;
     const done = await this.mutate(run.slug, MAYBE_DEPOSITED, (r) => ({
       ...setStatus(r, mine ? "published" : "conflict", note, this.deps.now()),
       depositInFlight: false,

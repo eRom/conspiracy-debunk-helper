@@ -1605,6 +1605,26 @@ describe("publication exit from an ambiguous deposit", () => {
     expect(ctx.orch.snapshot().mine).toEqual(baseline);
   });
 
+  test("an ambiguous deposit published under our pseudo in another case is published", async () => {
+    const ctx = await setup();
+    const run = await ambiguousRun(ctx, "needs_check");
+    ctx.published = publishedBy(run, "erom");
+    await ctx.orch.refreshPublished();
+    expect(runOf(ctx, run.slug).status).toBe("published");
+  });
+
+  test("an ambiguous deposit published with an empty or missing contributor stays unchanged", async () => {
+    for (const contributor of ["", "   ", undefined]) {
+      const ctx = await setup();
+      const run = await ambiguousRun(ctx, "needs_check");
+      const before = runOf(ctx, run.slug);
+      ctx.published = [{ titre: run.title, url: run.url, date_publication: "2026-11-30", contributeur: contributor as unknown as string }];
+      await ctx.orch.refreshPublished();
+      expect(runOf(ctx, run.slug)).toEqual(before);
+      expect(before).toMatchObject({ status: "needs_check", depositInFlight: true });
+    }
+  });
+
   test("an ambiguous deposit whose article is not published stays as it is", async () => {
     const ctx = await setup();
     const run = await ambiguousRun(ctx, "deposit_unclear");

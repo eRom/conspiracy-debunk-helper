@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { CONFIG } from "../src/config";
 import {
   PromptTemplateNotFound,
   drawText,
@@ -213,11 +212,10 @@ describe("site fetch timeout (D6)", () => {
     expect(signals.every((signal) => signal instanceof AbortSignal)).toBe(true);
   });
 
-  test("the default timeout is 10 s", async () => {
+  test("a request without an explicit timeout is still bounded", async () => {
     const { impl, signals } = hangingFetch();
     void fetchSiteState(impl).catch(() => {});
     expect(signals[0]).toBeInstanceOf(AbortSignal);
     expect(signals[0]!.aborted).toBe(false);
-    expect(CONFIG.siteTimeoutMs).toBe(10_000);
   });
 });

@@ -247,7 +247,7 @@ export async function depositRun(
   if (dryDeposit) return { status: "deposit_error", message: "dry run" };
 
   const turnstileTimeoutS = settings.turnstileTimeoutS ?? CONFIG.turnstileTimeoutS;
-  const forceHandoff = settings.forceHandoff ?? CONFIG.forceHandoff;
+  const forceHandoff = settings.forceHandoff ?? (process.env.DESK_FORCE_HANDOFF === "1" || CONFIG.forceHandoff);
   const runPhi = settings.runPhi ?? runPhiScript;
   const payloadDir = settings.payloadDir ?? DEFAULT_PAYLOAD_DIR;
   const spaceName = `debunk-desk-depot-${run.slug}`;

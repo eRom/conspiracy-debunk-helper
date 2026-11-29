@@ -29,6 +29,7 @@ export const CONFIG = Object.freeze({
   // Délai maximal d'une requête vers le site : le démarrage et le tirage ne doivent jamais rester suspendus.
   siteTimeoutMs: 10_000,
   // Quand true, la main est demandée à Romain avant tout POST, même avec un jeton Turnstile présent.
+  // La variable d'environnement DESK_FORCE_HANDOFF=1 produit le même effet sans toucher au code.
   forceHandoff: false,
 });
 

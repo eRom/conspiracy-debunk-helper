@@ -535,6 +535,40 @@ describe("depositRun", () => {
     }
   });
 
+  describe("DESK_FORCE_HANDOFF", () => {
+    const RESPONSE = '{"kind":"response","status":200,"body":{"id_depot":"d43c2a89"}}';
+
+    /** Dépose avec un faux Phi, puis rejoue le script de dépôt généré avec un jeton déjà présent : rend les étapes franchies. */
+    async function stepsWith(env: string | undefined, forceHandoff?: boolean): Promise<string[]> {
+      const f = await withFakePhi([RESPONSE, ""]);
+      const { forceHandoff: _force, ...withoutSetting } = f.settings;
+      const settings = forceHandoff === undefined ? withoutSetting : { ...withoutSetting, forceHandoff };
+      const previous = process.env.DESK_FORCE_HANDOFF;
+      if (env === undefined) delete process.env.DESK_FORCE_HANDOFF;
+      else process.env.DESK_FORCE_HANDOFF = env;
+      try {
+        await depositRun(makeRun(), "texte", { replayed: false }, settings);
+      } finally {
+        if (previous === undefined) delete process.env.DESK_FORCE_HANDOFF;
+        else process.env.DESK_FORCE_HANDOFF = previous;
+      }
+      const harness = await execute(f.scripts[0]!, { tokenWaits: [837], handoff: { owner: "agent" } });
+      return harness.outputs().map((o) => String(o.kind));
+    }
+
+    test("the variable forces the handoff before any post, even with a token", async () => {
+      expect(await stepsWith("1")).toEqual(["handoff", "posting", "response"]);
+    });
+
+    test("without the variable, a ready token posts without asking", async () => {
+      expect(await stepsWith(undefined)).toEqual(["posting", "response"]);
+    });
+
+    test("an explicit setting wins over the variable", async () => {
+      expect(await stepsWith("1", false)).toEqual(["posting", "response"]);
+    });
+  });
+
   test("the outcome carries the HTTP status of the site answer", async () => {
     const f = await withFakePhi(['{"kind":"response","status":425,"body":{"erreur":"trop tôt"}}', ""]);
     const outcome = await depositRun(makeRun(), "v", { replayed: false }, f.settings);

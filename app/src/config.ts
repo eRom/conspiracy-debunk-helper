@@ -33,6 +33,13 @@ export const CONFIG = Object.freeze({
   forceHandoff: false,
 });
 
+/** Port demandé par DESK_PORT : un entier de 1 à 65535, sinon on garde le port par défaut. */
+export function resolvePort(raw: string | undefined, fallback: number): number {
+  if (raw === undefined || !/^\d+$/.test(raw.trim())) return fallback;
+  const port = Number(raw.trim());
+  return port >= 1 && port <= 65535 ? port : fallback;
+}
+
 /**
  * Environnement des processus lancés (agents, runner Phi) : copie de process.env
  * sans CLAUDECODE ni variable préfixée CLAUDE_CODE_ ou ORCA_, puis fusion de `extra`.

@@ -1,7 +1,7 @@
 import index from "../web/index.html";
 import { isAlive, launchDetached, stopRun } from "./agents.ts";
 import { runAudit } from "./audit.ts";
-import { CONFIG } from "./config.ts";
+import { CONFIG, resolvePort } from "./config.ts";
 import { depositRun } from "./deposit.ts";
 import { DEPOT_ID_PATTERN } from "./depot-id.ts";
 import { createJournal } from "./journal.ts";
@@ -285,7 +285,7 @@ async function main() {
     log: journal,
   });
   try {
-    const { server } = await startDesk(orch, { port: CONFIG.port, tickMs: CONFIG.tickMs, publishedRefreshMs: CONFIG.publishedRefreshMs }, bus);
+    const { server } = await startDesk(orch, { port: resolvePort(process.env.DESK_PORT, CONFIG.port), tickMs: CONFIG.tickMs, publishedRefreshMs: CONFIG.publishedRefreshMs }, bus);
     journal("server started http://127.0.0.1:" + server.port);
   } catch (e) {
     // Port occupé ou reprise impossible : on sort sans toucher aux runs (un exemplaire est peut-être déjà en route).

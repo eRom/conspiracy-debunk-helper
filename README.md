@@ -54,5 +54,6 @@ Variables d'environnement :
 
 - `DESK_DRY_DEPOSIT=1` : aucun dépôt n'est envoyé, pour manipuler l'interface sans conséquence.
 - `DESK_FORCE_HANDOFF=1` : Phi demande la main avant chaque envoi, même quand le jeton Turnstile est déjà là.
+- `DESK_PORT=4849` : port d'écoute à la place de 4848, pour lancer une copie de test à côté de l'exemplaire en service (une valeur invalide garde 4848).
 
 Tests : `cd app && bun test`.

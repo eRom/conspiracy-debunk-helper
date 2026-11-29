@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { AgentPreset } from "./agents.ts";
 
 // Racine du projet : app/src/config.ts -> ../.. -> racine
 const projectRoot = join(import.meta.dir, "..", "..");
@@ -42,3 +43,20 @@ export function childEnv(extra: Record<string, string> = {}): Record<string, str
   }
   return { ...env, ...extra };
 }
+
+export const AGENT_PRESETS: Readonly<Record<string, AgentPreset>> = Object.freeze({
+  "claude-opus-medium": {
+    id: "claude-opus-medium",
+    label: "Claude Opus 5.5 · medium",
+    kind: "claude",
+    model: "claude-opus-5-5",
+    effort: "medium",
+  },
+  "agy-neon-high": {
+    id: "agy-neon-high",
+    label: "agy · Gemini 4 Neon high",
+    kind: "agy",
+    model: "gemini-4-neon",
+    effort: "high",
+  },
+});

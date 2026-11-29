@@ -6,5 +6,8 @@ articles/*
 __pycache__/
 .DS_Store
 
+# État local de l'app (runs, journaux, jetons de tirage)
+app/data/
+
 # Réglages locaux Claude Code
 .claude/settings.local.json

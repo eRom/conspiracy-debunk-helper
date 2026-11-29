@@ -11,3 +11,7 @@ app/data/
 
 # Réglages locaux Claude Code
 .claude/settings.local.json
+.superpowers/
+
+# Fichiers temporaires des agents (skill conspiracy-debunk)
+scratch/

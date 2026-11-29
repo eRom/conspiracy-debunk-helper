@@ -3,7 +3,8 @@ import { isAlive, launchDetached, stopRun } from "./agents.ts";
 import { runAudit } from "./audit.ts";
 import { CONFIG } from "./config.ts";
 import { depositRun } from "./deposit.ts";
-import { LaunchError, Orchestrator, type DeskEvent } from "./orchestrator.ts";
+import { createJournal } from "./journal.ts";
+import { InvalidStateError, LaunchError, Orchestrator, UnknownRunError, type DeskEvent } from "./orchestrator.ts";
 
 /** Les seules méthodes de l'orchestrateur que les routes appellent (les tests fournissent un faux). */
 export type DeskApi = Pick<
@@ -57,12 +58,13 @@ const json = (body: unknown, status = 200) => Response.json(body, { status });
 const fail = (status: number, error: string) => json({ error }, status);
 const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Traduit une erreur de l'orchestrateur : refus de lancement 400, run inconnu 404, état incompatible 409. */
+/** Traduit une erreur de l'orchestrateur par sa classe : refus de lancement 400, run inconnu 404, état incompatible 409, le reste 500. */
 function errorResponse(e: unknown): Response {
   const message = errorMessage(e);
   if (e instanceof LaunchError) return fail(400, message);
-  if (/^unknown run /.test(message)) return fail(404, message);
-  return fail(409, message);
+  if (e instanceof UnknownRunError) return fail(404, message);
+  if (e instanceof InvalidStateError) return fail(409, message);
+  return fail(500, message);
 }
 
 function sseResponse(orch: DeskApi, bus: EventBus): Response {
@@ -139,7 +141,8 @@ async function runRoute(orch: DeskApi, req: Request, slug: string, action: strin
 
 export function createServer(
   orch: DeskApi,
-  opts: { port: number; hostname: "127.0.0.1" },
+  // isReady : tant qu'il rend false, l'API répond 503 (la reprise des runs n'est pas terminée).
+  opts: { port: number; hostname: "127.0.0.1"; isReady?: () => boolean },
   bus: EventBus = createEventBus(),
 ) {
   const server = Bun.serve({
@@ -158,6 +161,7 @@ export function createServer(
 
       const url = new URL(req.url);
       const path = url.pathname;
+      if (path.startsWith("/api/") && opts.isReady && !opts.isReady()) return fail(503, "démarrage en cours");
 
       if (path === "/api/snapshot" && req.method === "GET") return json(orch.snapshot());
       if (path === "/api/events" && req.method === "GET") return sseResponse(orch, bus);
@@ -172,7 +176,7 @@ export function createServer(
         }
         if (path === "/api/launch") return launchRoute(orch, req);
         if (path === "/api/queue/resume") {
-          orch.resumeQueue();
+          await orch.resumeQueue();
           return json({ ok: true });
         }
       }
@@ -180,7 +184,12 @@ export function createServer(
       const match = /^\/api\/runs\/([^/]+)\/([a-z-]+)$/.exec(path);
       if (match) {
         // Contrôle avant tout accès au système de fichiers : pas de traversée de chemin.
-        const slug = decodeURIComponent(match[1]!);
+        let slug: string;
+        try {
+          slug = decodeURIComponent(match[1]!);
+        } catch {
+          return fail(400, "slug invalide"); // séquence % mal formée
+        }
         if (!SLUG.test(slug)) return fail(400, "slug invalide");
         return runRoute(orch, req, slug, match[2]!);
       }
@@ -190,9 +199,55 @@ export function createServer(
   return server;
 }
 
+/** Ce que le démarrage demande à l'orchestrateur, en plus des routes. */
+export type DeskRuntime = DeskApi & Pick<Orchestrator, "reconcile" | "refreshPublished" | "tick">;
+
+/**
+ * Démarre le poste : le port est lié EN PREMIER. Si la liaison échoue (un autre exemplaire tourne),
+ * l'erreur remonte sans que la reprise des runs, la file de dépôt ni aucun minuteur n'aient été touchés :
+ * un second `bun start` ne doit jamais rejouer les dépôts du premier. L'API répond 503 jusqu'à la fin de la reprise.
+ */
+export async function startDesk(
+  orch: DeskRuntime,
+  opts: {
+    port: number;
+    tickMs: number;
+    publishedRefreshMs: number;
+    onListening?: (server: ReturnType<typeof createServer>) => void;
+  },
+  bus: EventBus = createEventBus(),
+) {
+  let ready = false;
+  const server = createServer(orch, { port: opts.port, hostname: "127.0.0.1", isReady: () => ready }, bus);
+  opts.onListening?.(server);
+  try {
+    await orch.reconcile();
+    await orch.refreshPublished();
+  } catch (e) {
+    server.stop(true);
+    throw e;
+  }
+  ready = true;
+  const guarded = (label: string, job: () => Promise<void>) => () => {
+    job().catch((e) => console.error(label + " failed: " + errorMessage(e)));
+  };
+  const timers = [
+    setInterval(guarded("tick", () => orch.tick()), opts.tickMs),
+    setInterval(guarded("refreshPublished", () => orch.refreshPublished()), opts.publishedRefreshMs),
+  ];
+  return {
+    server,
+    stop() {
+      for (const timer of timers) clearInterval(timer);
+      server.stop(true);
+    },
+  };
+}
+
 /** Point d'entrée réel : orchestrateur câblé sur les vraies dépendances, tick et relecture du site programmés. */
 async function main() {
   const bus = createEventBus();
+  const journal = createJournal(CONFIG.logsDir);
   const orch = new Orchestrator({
     root: CONFIG.projectRoot,
     runsDir: CONFIG.runsDir,
@@ -204,16 +259,16 @@ async function main() {
     audit: (slug) => runAudit(CONFIG.projectRoot, slug),
     deposit: (run, verification, depositOpts) => depositRun(run, verification, depositOpts),
     emit: bus.emit,
+    log: journal,
   });
-  await orch.reconcile();
-  await orch.refreshPublished();
-  const guarded = (label: string, job: () => Promise<void>) => () => {
-    job().catch((e) => console.error(label + " failed: " + errorMessage(e)));
-  };
-  setInterval(guarded("tick", () => orch.tick()), CONFIG.tickMs);
-  setInterval(guarded("refreshPublished", () => orch.refreshPublished()), CONFIG.publishedRefreshMs);
-  const server = createServer(orch, { port: CONFIG.port, hostname: "127.0.0.1" }, bus);
-  console.log("Debunk Desk : http://127.0.0.1:" + server.port);
+  try {
+    const { server } = await startDesk(orch, { port: CONFIG.port, tickMs: CONFIG.tickMs, publishedRefreshMs: CONFIG.publishedRefreshMs }, bus);
+    journal("server started http://127.0.0.1:" + server.port);
+  } catch (e) {
+    // Port occupé ou reprise impossible : on sort sans toucher aux runs (un exemplaire est peut-être déjà en route).
+    console.error("Debunk Desk n'a pas démarré : " + errorMessage(e));
+    process.exit(1);
+  }
 }
 
 if (import.meta.main) await main();

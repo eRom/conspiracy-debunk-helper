@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
-import { mkdir, rmdir, stat, unlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, rename, rmdir, stat, unlink, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { auditVerdict, type AuditResult } from "./audit.ts";
 import {
   buildAgentCommand,
@@ -14,6 +14,7 @@ import {
 import { AGENT_PRESETS, CONFIG } from "./config.ts";
 import {
   appendDepotRow,
+  DEPOT_ID_PATTERN,
   formatDate,
   parseDepot,
   readDepot,
@@ -40,6 +41,8 @@ export type DeskRow = {
   date: string;
   depotId: string;
   depotStatus: string;
+  // Adresse de l'article sur Conspiracy Watch : celle du run, ou à défaut celle de MISSION.md (lignes historiques).
+  url?: string;
   agentLabel: string;
   // Écart assumé au contrat de la tâche : sans ce champ, le « publié » d'une ligne historique serait illisible.
   published: boolean;
@@ -80,6 +83,10 @@ export type OrchestratorDeps = {
     opts: { replayed: boolean; onHandoff?: () => void },
   ) => Promise<DepositOutcome>;
   emit: (e: DeskEvent) => void;
+  // Journal d'exploitation (une ligne par événement) ; absent : aucun journal.
+  log?: (line: string) => void;
+  // Fichier de l'état de la file (pause, délais du site) ; par défaut `queue.json` à côté de runsDir (CONFIG.dataDir).
+  queueStatePath?: string;
   // Les valeurs par défaut viennent de CONFIG (gelé, jamais modifié) ; les tests les surchargent ici.
   settings?: OrchestratorSettings;
 };
@@ -89,6 +96,22 @@ export class LaunchError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "LaunchError";
+  }
+}
+
+/** Run inconnu de l'orchestrateur (le serveur répond 404). */
+export class UnknownRunError extends Error {
+  constructor(slug: string) {
+    super("run inconnu : " + slug);
+    this.name = "UnknownRunError";
+  }
+}
+
+/** Geste impossible dans l'état actuel du run (le serveur répond 409) ; le message est destiné à l'affichage. */
+export class InvalidStateError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InvalidStateError";
   }
 }
 
@@ -106,6 +129,7 @@ const MISSION_URL = /^Adresse\s*:\s*(https?:\/\/\S+)/m;
 const isRealDepotId = (id: string) => id.trim() !== "" && id.trim().toUpperCase() !== "NA";
 const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const trimSlash = (folder: string) => folder.replace(/\/+$/, "");
+const sha256 = (text: string) => new Bun.CryptoHasher("sha256").update(text).digest("hex");
 const slugOfFolder = (folder: string) => /^articles\/([^/]+)\/?$/.exec(folder)?.[1] ?? null;
 
 /** Dernières lignes non vides d'un journal (fin du fichier seulement). */
@@ -153,6 +177,7 @@ export class Orchestrator {
   // Chaînes de sérialisation : une seule écriture de DEPOT.md ou d'un run à la fois dans ce process.
   private depotChain: Promise<void> = Promise.resolve();
   private saveChain: Promise<void> = Promise.resolve();
+  private queueChain: Promise<void> = Promise.resolve();
 
   constructor(private readonly deps: OrchestratorDeps) {}
 
@@ -164,11 +189,21 @@ export class Orchestrator {
     return this.deps.settings?.auditRetryDelayMs ?? CONFIG.auditRetryDelayMs;
   }
 
+  /** Une ligne du journal ; un puits défaillant ne casse jamais le circuit. */
+  private log(line: string): void {
+    try {
+      this.deps.log?.(line);
+    } catch (e) {
+      console.error("journal failed: " + errorMessage(e));
+    }
+  }
+
   // ---------------------------------------------------------------- tirage
 
   async draw(): Promise<DrawnText | { finished: true }> {
     const exclude = [...new Set([...[...this.runs.values()].map((r) => r.textId), ...this.drawn.keys()])];
     const result = await drawText(exclude, this.deps.fetchImpl, this.deps.now);
+    this.log("finished" in result ? "draw finished" : "draw text=" + result.id);
     if (!("finished" in result)) this.drawn.set(result.id, result);
     this.currentDraw = result;
     this.emitSnapshot();
@@ -184,6 +219,10 @@ export class Orchestrator {
     if (!preset) throw new LaunchError("agent inconnu : " + agentId);
     const slug = slugify(text.titre);
     if (slug === "") throw new LaunchError("le titre ne donne aucun nom de dossier exploitable");
+    const folder = "articles/" + slug + "/";
+    // Une ligne déjà présente (dossier supprimé, ancien dépôt) ferait lire l'ancien statut par la porte de dépôt.
+    await this.refreshDepot().catch(() => {});
+    if (this.rowFor(folder)) throw new LaunchError("DEPOT.md contient déjà une ligne pour " + folder);
 
     // Rien n'est écrit tant que le modèle du site n'est pas rendu : pas de copie de secours.
     let mission: string;
@@ -205,22 +244,26 @@ export class Orchestrator {
       throw new LaunchError("création du dossier impossible : " + errorMessage(e));
     }
 
-    const folder = "articles/" + slug + "/";
     try {
       await writeFile(join(dir, "MISSION.md"), mission, "utf8");
-      await this.writeDepot((md) =>
-        appendDepotRow(md, {
+      await this.writeDepot((md) => {
+        // Relu sous la file d'écriture : un autre lancement a pu ajouter la ligne depuis le contrôle ci-dessus.
+        if (parseDepot(md).some((row) => trimSlash(row.folder) === trimSlash(folder))) {
+          throw new LaunchError("DEPOT.md contient déjà une ligne pour " + folder);
+        }
+        return appendDepotRow(md, {
           title: text.titre,
           folder,
           date: formatDate(new Date(this.deps.now())),
           depotId: "NA",
           status: "todo",
-        }),
-      );
+        });
+      });
     } catch (e) {
       // Aucune ligne n'a été ajoutée : on rend le verrou pour ne pas bloquer ce texte.
       await unlink(join(dir, "MISSION.md")).catch(() => {});
       await rmdir(dir).catch(() => {});
+      if (e instanceof LaunchError) throw e;
       throw new LaunchError("préparation du dossier impossible : " + errorMessage(e));
     }
     await this.refreshDepot().catch(() => {});
@@ -252,6 +295,7 @@ export class Orchestrator {
     this.drawn.delete(textId);
     if (this.currentDraw && "id" in this.currentDraw && this.currentDraw.id === textId) this.currentDraw = null;
 
+    this.log("launch slug=" + slug + " agent=" + agentId + " text=" + text.id);
     try {
       await this.startAgent(run, buildAgentCommand(preset, buildPrompt(slug)));
     } finally {
@@ -288,12 +332,17 @@ export class Orchestrator {
 
   async relaunch(slug: string): Promise<RunRecord> {
     const run = this.runs.get(slug);
-    if (!run) throw new Error("unknown run " + slug);
-    if (!RELAUNCHABLE.includes(run.status)) throw new Error("run " + slug + " cannot be relaunched from " + run.status);
-    if (this.launching.has(slug)) throw new Error("run " + slug + " is already launching");
+    if (!run) throw new UnknownRunError(slug);
+    if (!RELAUNCHABLE.includes(run.status)) {
+      throw new InvalidStateError("le run " + slug + " ne peut pas être relancé depuis le statut « " + run.status + " »");
+    }
+    if (this.launching.has(slug)) throw new InvalidStateError("le run " + slug + " est déjà en cours de lancement");
     const preset = AGENT_PRESETS[run.agentId];
-    if (!preset) throw new Error("unknown agent " + run.agentId);
-    const cmd = buildAgentCommand(preset, buildPrompt(slug, run.lastAudit?.output), run.sessionId);
+    if (!preset) throw new LaunchError("agent inconnu : " + run.agentId);
+    // Des livrables déjà présents : la skill demanderait une confirmation qu'un agent sans terminal ne peut pas donner.
+    const articleDir = join(this.deps.root, "articles", slug);
+    const resuming = existsSync(join(articleDir, "NOTES.md")) || existsSync(join(articleDir, "VERIFICATION.md"));
+    const cmd = buildAgentCommand(preset, buildPrompt(slug, run.lastAudit?.output, resuming), run.sessionId);
     const now = this.deps.now();
     // Verrou posé avant le premier await : ni un tick, ni un second relaunch ne s'intercalent.
     this.launching.add(slug);
@@ -308,9 +357,10 @@ export class Orchestrator {
         auditAttempts: 0,
         nextAuditAt: undefined,
         depositAttempts: 0,
-        depositInFlight: undefined,
+        // depositInFlight reste tel quel : un POST a peut-être déjà eu lieu avec ce jeton, le prochain dépôt doit être un rejeu.
       }));
-      if (!next) throw new Error("run " + slug + " changed state during relaunch");
+      if (!next) throw new InvalidStateError("le run " + slug + " a changé d'état pendant la relance");
+      this.log("relaunch slug=" + slug + " agent=" + run.agentId);
       await this.startAgent(next, cmd);
     } finally {
       this.launching.delete(slug);
@@ -320,34 +370,39 @@ export class Orchestrator {
 
   async stop(slug: string): Promise<void> {
     const run = this.runs.get(slug);
-    if (!run) throw new Error("unknown run " + slug);
-    if (run.status !== "running") throw new Error("run " + slug + " is not running");
+    if (!run) throw new UnknownRunError(slug);
+    if (run.status !== "running") throw new InvalidStateError("le run " + slug + " n'est pas en cours d'exécution");
     // Pendant un lancement le pid peut ne pas exister encore : startAgent tue alors le processus dès sa naissance.
     if (run.pid !== undefined) this.deps.stop(run.pid);
     const now = this.deps.now();
     await this.mutate(slug, ["running"], (r) => ({ ...setStatus(r, "agent_failed", "arrêté", now), endedAt: now }));
+    this.log("stop slug=" + slug);
   }
 
   // ---------------------------------------------------------------- dépôt
 
   async depositAnyway(slug: string): Promise<void> {
     const run = this.runs.get(slug);
-    if (!run) throw new Error("unknown run " + slug);
-    if (run.status !== "audit_incomplete") throw new Error("run " + slug + " is not audit_incomplete");
+    if (!run) throw new UnknownRunError(slug);
+    if (run.status !== "audit_incomplete") throw new InvalidStateError("le run " + slug + " n'est pas en audit incomplet");
+    // Le texte déposé reste celui du dernier audit (verificationHash) : une retouche ultérieure repasse par l'audit.
     await this.mutate(slug, ["audit_incomplete"], (r) =>
       setStatus(r, "deposit_queued", "dépôt demandé malgré l'audit incomplet", this.deps.now()),
     );
+    this.log("deposit-anyway slug=" + slug);
     this.pump();
   }
 
   async retryDeposit(slug: string): Promise<void> {
     const run = this.runs.get(slug);
-    if (!run) throw new Error("unknown run " + slug);
-    if (!DEPOSIT_RETRYABLE.includes(run.status)) throw new Error("run " + slug + " cannot retry its deposit from " + run.status);
-    if (this.depositingNow.has(slug)) throw new Error("deposit of " + slug + " is already in progress");
+    if (!run) throw new UnknownRunError(slug);
+    if (!DEPOSIT_RETRYABLE.includes(run.status)) {
+      throw new InvalidStateError("le dépôt du run " + slug + " ne peut pas être relancé depuis le statut « " + run.status + " »");
+    }
+    if (this.depositingNow.has(slug)) throw new InvalidStateError("le dépôt de " + slug + " est déjà en cours");
     // Un 202 ou une main demandée en plein envoi peuvent avoir laissé partir la requête : le rejeu le sait.
     const mayHavePosted = run.status === "deposit_unclear" || run.depositInFlight === true;
-    this.notBefore.delete(slug);
+    if (this.notBefore.delete(slug)) await this.saveQueueState();
     // Ce run passe en tête, même file suspendue ; seul resumeQueue() relance les autres.
     this.forced.add(slug);
     const queued = await this.mutate(slug, DEPOSIT_RETRYABLE, (r) => ({
@@ -355,13 +410,58 @@ export class Orchestrator {
       depositInFlight: mayHavePosted ? true : undefined,
     }));
     if (!queued) this.forced.delete(slug);
+    else this.log("retry-deposit slug=" + slug);
     this.pump();
   }
 
-  resumeQueue(): void {
+  async resumeQueue(): Promise<void> {
     this.paused = false;
+    await this.saveQueueState();
+    this.log("queue resumed");
     this.emitSnapshot();
     this.pump();
+  }
+
+  /** La pause et les délais du site survivent à un redémarrage : une file suspendue par un 403 ou un 429 le reste. */
+  private get queueStatePath(): string {
+    return this.deps.queueStatePath ?? join(dirname(this.deps.runsDir), "queue.json");
+  }
+
+  private async loadQueueState(): Promise<void> {
+    let raw: string;
+    try {
+      raw = await readFile(this.queueStatePath, "utf8");
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") this.log("queue state unreadable: " + errorMessage(e));
+      return;
+    }
+    try {
+      const state = JSON.parse(raw) as { paused?: unknown; notBefore?: Record<string, unknown> };
+      this.paused = state.paused === true;
+      for (const [slug, at] of Object.entries(state.notBefore ?? {})) {
+        if (typeof at === "number" && Number.isFinite(at)) this.notBefore.set(slug, at);
+      }
+    } catch (e) {
+      this.log("queue state ignored: " + errorMessage(e));
+    }
+  }
+
+  /** Enregistre la pause et les délais ; les écritures sont sérialisées et un échec est journalisé, jamais levé. */
+  private saveQueueState(): Promise<void> {
+    const next = this.queueChain.then(async () => {
+      const path = this.queueStatePath;
+      const tmp = path + "." + process.pid + ".tmp";
+      try {
+        await mkdir(dirname(path), { recursive: true });
+        await writeFile(tmp, JSON.stringify({ paused: this.paused, notBefore: Object.fromEntries(this.notBefore) }));
+        await rename(tmp, path);
+      } catch (e) {
+        console.error("queue state not saved: " + errorMessage(e));
+        await unlink(tmp).catch(() => {});
+      }
+    });
+    this.queueChain = next;
+    return next;
   }
 
   /** Résolu quand le dépôt en cours (s'il y en a un) est terminé. */
@@ -425,6 +525,18 @@ export class Orchestrator {
       return;
     }
 
+    // Porte de dépôt, revérifiée au moment de l'envoi : le texte et la ligne DEPOT.md doivent être ceux de l'audit.
+    const gate = await this.depositGate(queued, verification);
+    if (gate) {
+      await this.mutate(slug, ["deposit_queued"], (r) => ({
+        ...setStatus(r, "auditing", "audit à refaire avant le dépôt : " + gate, this.deps.now()),
+        auditAttempts: 0,
+        nextAuditAt: undefined,
+      }));
+      this.log("gate slug=" + slug + " reason=" + gate);
+      return;
+    }
+
     // Marqué « en vol » et enregistré AVANT l'appel : un crash ici déclenche un rejeu prudent au redémarrage.
     const run = await this.mutate(slug, ["deposit_queued"], (r) => ({
       ...setStatus(r, "depositing", replayed ? "rejeu du dépôt" : undefined, this.deps.now()),
@@ -447,27 +559,46 @@ export class Orchestrator {
       // depositRun absorbe les erreurs de Phi lui-même : une exception ici survient avant tout envoi.
       outcome = { status: "deposit_error", message: errorMessage(e) };
     }
-    if (outcome.status === "deposited" && !(outcome.depotId && isRealDepotId(outcome.depotId))) {
-      outcome = { status: "needs_check", message: "réponse 200 sans numéro de dépôt exploitable" };
+    if (outcome.status === "deposited" && !(outcome.depotId && DEPOT_ID_PATTERN.test(outcome.depotId))) {
+      outcome = { ...outcome, status: "needs_check", depotId: undefined, message: "réponse 200 sans numéro de dépôt exploitable" };
     }
 
-    const retryAt =
-      outcome.status === "deposit_queued"
-        ? this.deps.now() + (outcome.retryAfterS ?? DEFAULT_RETRY_AFTER_S) * 1000
-        : undefined;
-    if (retryAt !== undefined) this.notBefore.set(slug, retryAt);
+    if (outcome.status === "deposit_queued") {
+      this.notBefore.set(slug, this.deps.now() + (outcome.retryAfterS ?? DEFAULT_RETRY_AFTER_S) * 1000);
+    } else {
+      this.notBefore.delete(slug);
+    }
     if (outcome.stopQueue) this.paused = true;
+    await this.saveQueueState();
 
+    // Une réponse ambiguë ou un 202 laissent peut-être partir le dépôt : le drapeau reste levé, un nouvel essai le saura.
+    const maybePosted = outcome.status === "needs_check" || outcome.status === "deposit_unclear";
     const done = await this.mutate(slug, ["depositing", "awaiting_human"], (r) => ({
       ...setStatus(r, outcome.status, outcome.message, this.deps.now()),
-      depositInFlight: false,
+      depositInFlight: maybePosted,
       depotId: outcome.depotId ?? r.depotId,
       siteMessage: outcome.message,
     }));
+    this.log(
+      "deposit slug=" + slug + " status=" + outcome.status + " depot=" + (outcome.depotId ?? "-") + " http=" + (outcome.httpStatus ?? "-"),
+    );
     if (done && outcome.status === "deposited" && outcome.depotId) {
       await this.writeDepotId(done, outcome.depotId);
     }
     this.emitSnapshot();
+  }
+
+  /** Raison pour laquelle le dépôt ne doit pas partir (texte retouché, ligne DEPOT.md plus à « done »), null s'il peut partir. */
+  private async depositGate(run: RunRecord, verification: string): Promise<string | null> {
+    if (run.verificationHash !== sha256(verification)) return "VERIFICATION.md modifié depuis l'audit";
+    try {
+      await this.refreshDepot();
+    } catch (e) {
+      return "DEPOT.md illisible : " + errorMessage(e);
+    }
+    const status = this.rowFor(run.folder)?.status;
+    if (status !== "done") return "ligne DEPOT.md à « " + (status ?? "absente") + " » au lieu de « done »";
+    return null;
   }
 
   /** Écrit le numéro dans DEPOT.md ; un échec est noté sur le run, le tick réessaiera. */
@@ -583,6 +714,8 @@ export class Orchestrator {
     if (run.nextAuditAt !== undefined && this.deps.now() < run.nextAuditAt) return;
     this.auditing.add(slug);
     try {
+      // Empreinte prise AVANT l'audit : si le texte change pendant l'audit, le dépôt le verra et rejouera l'audit.
+      const auditedHash = await this.hashVerification(slug);
       let result: AuditResult;
       try {
         result = await this.deps.audit(slug);
@@ -592,19 +725,25 @@ export class Orchestrator {
       }
       await this.refreshDepot().catch(() => {});
       const depotStatus = this.rowFor(run.folder)?.status;
-      const verdict = auditVerdict(result, depotStatus);
+      const rawVerdict = auditVerdict(result, depotStatus);
+      // Un audit vert sans texte lisible ne peut pas être rattaché à une empreinte : jamais de dépôt.
+      const unreadable = rawVerdict === "green" && auditedHash === null;
+      const verdict = unreadable ? "failed" : rawVerdict;
       const now = this.deps.now();
+      this.log("audit slug=" + slug + " verdict=" + verdict + " exit=" + result.exitCode);
 
       if (verdict === "green") {
         await this.mutate(slug, ["auditing"], (r) => ({
           ...setStatus(r, "deposit_queued", "audit vert", now),
           lastAudit: result,
+          verificationHash: auditedHash ?? undefined,
           nextAuditAt: undefined,
         }));
         this.pump();
       } else if (verdict === "failed") {
-        const reason =
-          result.exitCode !== 0
+        const reason = unreadable
+          ? "VERIFICATION.md illisible après l'audit"
+          : result.exitCode !== 0
             ? "audit en échec (code " + result.exitCode + ")"
             : "ligne DEPOT.md à « " + (depotStatus ?? "absente") + " » au lieu de « done »";
         await this.mutate(slug, ["auditing"], (r) => ({
@@ -618,6 +757,7 @@ export class Orchestrator {
           await this.mutate(slug, ["auditing"], (r) => ({
             ...setStatus(r, "audit_incomplete", "contrôle des citations sauté après " + this.auditRetries + " rejeux", now),
             lastAudit: result,
+            verificationHash: auditedHash ?? undefined,
             auditAttempts: attempts,
             nextAuditAt: undefined,
           }));
@@ -625,6 +765,7 @@ export class Orchestrator {
           await this.mutate(slug, ["auditing"], (r) => ({
             ...setStatus(r, "auditing", "audit incomplet, rejeu " + attempts + "/" + this.auditRetries, now),
             lastAudit: result,
+            verificationHash: auditedHash ?? undefined,
             auditAttempts: attempts,
             nextAuditAt: now + this.auditRetryDelayMs,
           }));
@@ -632,6 +773,14 @@ export class Orchestrator {
       }
     } finally {
       this.auditing.delete(slug);
+    }
+  }
+
+  private async hashVerification(slug: string): Promise<string | null> {
+    try {
+      return sha256(await Bun.file(join(this.deps.root, "articles", slug, "VERIFICATION.md")).text());
+    } catch {
+      return null;
     }
   }
 
@@ -660,7 +809,10 @@ export class Orchestrator {
   }
 
   private async doReconcile(): Promise<void> {
-    this.runs = new Map((await loadRuns(this.deps.runsDir)).map((r) => [r.slug, r]));
+    this.runs = new Map(
+      (await loadRuns(this.deps.runsDir, (file, reason) => this.log("run file skipped: " + file + " (" + reason + ")"))).map((r) => [r.slug, r]),
+    );
+    await this.loadQueueState();
     await this.refreshDepot();
     const now = this.deps.now();
     for (const run of [...this.runs.values()]) {
@@ -728,6 +880,7 @@ export class Orchestrator {
         date: row.date,
         depotId: row.depotId,
         depotStatus: row.status,
+        ...(url !== undefined ? { url } : {}),
         agentLabel: run ? (AGENT_PRESETS[run.agentId]?.label ?? run.agentId) : "inconnu",
         published,
         ...(run ? { run } : {}),

@@ -216,7 +216,7 @@ function followRow(row: DeskRow, agents: DeskSnapshot["agents"]): string {
   // VERIFICATION.md a sa propre colonne (alignée d'une ligne à l'autre) ; les gestes qui engagent quelque chose passent sous le titre.
   const verification = actions.includes("verification") ? actionButton("verification", "link") : "";
   const buttons = actions.filter((action) => action !== "verification" && action !== "stop").map((action) => actionButton(action, "pill")).join("");
-  const url = row.run?.url;
+  const url = row.run?.url ?? row.url;
   const link =
     url && isWebUrl(url)
       ? ' <a class="ext" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer" aria-label="Ouvrir sur Conspiracy Watch" title="Ouvrir sur Conspiracy Watch">↗</a>'

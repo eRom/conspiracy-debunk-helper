@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { createEventBus, createServer, type DeskApi } from "../src/server.ts";
-import { LaunchError, type DeskEvent, type DeskSnapshot } from "../src/orchestrator.ts";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createEventBus, createServer, startDesk, type DeskApi } from "../src/server.ts";
+import { InvalidStateError, LaunchError, Orchestrator, UnknownRunError, type DeskEvent, type DeskSnapshot } from "../src/orchestrator.ts";
+import { saveRun, type RunRecord } from "../src/runs.ts";
 
 const snapshot: DeskSnapshot = {
   site: { total: 10, deposes: 2, restants: 8 },
@@ -16,7 +20,7 @@ const snapshot: DeskSnapshot = {
 function fakeOrchestrator() {
   const calls: string[] = [];
   const unknown = (slug: string) => {
-    if (slug !== "known-run") throw new Error("unknown run " + slug);
+    if (slug !== "known-run") throw new UnknownRunError(slug);
   };
   const orch: DeskApi = {
     snapshot: () => snapshot,
@@ -40,13 +44,13 @@ function fakeOrchestrator() {
     },
     depositAnyway: async (slug) => {
       unknown(slug);
-      if (slug === "known-run") throw new Error("run known-run is not audit_incomplete");
+      if (slug === "known-run") throw new InvalidStateError("le run known-run n'est pas en audit incomplet");
     },
     retryDeposit: async (slug) => {
       unknown(slug);
       calls.push("retry " + slug);
     },
-    resumeQueue: () => {
+    resumeQueue: async () => {
       calls.push("resume");
     },
     progress: (slug) => (slug === "known-run" ? [{ kind: "text", text: "bonjour" } as never] : []),
@@ -116,13 +120,13 @@ describe("api", () => {
     const { base } = start(orch);
     const res = await post(base + "/api/runs/known-run/deposit-anyway");
     expect(res.status).toBe(409);
-    expect(((await res.json()) as { error: string }).error).toContain("audit_incomplete");
+    expect(((await res.json()) as { error: string }).error).toBe("le run known-run n'est pas en audit incomplet");
   });
 
   test("slug that is not a-z0-9- is 400 before anything is read", async () => {
     const { orch, calls } = fakeOrchestrator();
     const { base } = start(orch);
-    for (const bad of ["..%2F..%2FPROTOCOLE", "UPPER", "a_b", "a%20b", "a.b"]) {
+    for (const bad of ["..%2F..%2FPROTOCOLE", "UPPER", "a_b", "a%20b", "a.b", "%E0%A4%A", "%"]) {
       const res = await fetch(base + "/api/runs/" + bad + "/verification");
       expect(res.status).toBe(400);
     }
@@ -170,6 +174,29 @@ describe("api", () => {
     const rebinding = await fetch(base + "/api/snapshot", { headers: { host: "evil.example" } });
     expect(rebinding.status).toBe(403);
     expect(calls).toEqual([]);
+  });
+
+  test("a same-origin POST from 127.0.0.1 or localhost is accepted", async () => {
+    const { orch, calls } = fakeOrchestrator();
+    const { server, base } = start(orch);
+    const viaIp = await fetch(base + "/api/draw", { method: "POST", headers: { origin: "http://127.0.0.1:" + server.port } });
+    expect(viaIp.status).toBe(200);
+    const viaName = await fetch(base + "/api/draw", {
+      method: "POST",
+      headers: { host: "localhost:" + server.port, origin: "http://localhost:" + server.port },
+    });
+    expect(viaName.status).toBe(200);
+    expect(calls).toEqual(["draw", "draw"]);
+  });
+
+  test("an unexpected orchestrator error is a 500, not a 409", async () => {
+    const { orch } = fakeOrchestrator();
+    orch.stop = async () => {
+      throw new Error("disque plein");
+    };
+    const { base } = start(orch);
+    const res = await post(base + "/api/runs/known-run/stop");
+    expect(res.status).toBe(500);
   });
 
   test("GET / serves the html page", async () => {
@@ -251,5 +278,112 @@ describe("events", () => {
     const event: DeskEvent = { type: "snapshot", snapshot };
     expect(() => bus.emit(event)).not.toThrow();
     expect(seen).toEqual([event]);
+  });
+});
+
+
+function realOrchestratorOn(root: string, deposits: string[]) {
+  const runsDir = join(root, "runs");
+  const bus = createEventBus();
+  const orch = new Orchestrator({
+    root,
+    runsDir,
+    now: Date.now,
+    fetchImpl: (async () => new Response("down", { status: 503 })) as typeof fetch,
+    launch: () => 1,
+    isAlive: () => false,
+    stop: () => {},
+    audit: async () => ({ exitCode: 0, output: "OK", errors: [], warnings: [], quoteCheckSkipped: false }),
+    deposit: async (run) => {
+      deposits.push(run.slug);
+      return { status: "deposited", depotId: "abcd1234" };
+    },
+    emit: bus.emit,
+  });
+  return { orch, bus, runsDir };
+}
+
+const queuedRun = (slug: string): RunRecord => ({
+  slug,
+  folder: "articles/" + slug + "/",
+  textId: "T-" + slug,
+  jeton: "j",
+  drawnAt: 1,
+  title: slug,
+  url: "https://example.org/" + slug,
+  date: null,
+  agentId: "claude-opus-medium",
+  delaiMinS: 0,
+  logPath: "/nonexistent.log",
+  exitPath: "/nonexistent.exit",
+  startedAt: 1,
+  status: "deposit_queued",
+  depositInFlight: true,
+  verificationHash: "x",
+  auditAttempts: 0,
+  depositAttempts: 1,
+  history: [{ at: 1, status: "deposit_queued" }],
+});
+
+describe("startDesk (I1)", () => {
+  test("a busy port fails before reconcile: no run is touched, nothing is deposited", async () => {
+    const root = await mkdtemp(join(tmpdir(), "desk-start-"));
+    await writeFile(join(root, "DEPOT.md"), "| titre | dossier | date | depot_id | status |\n| - | - | - | - | - |\n");
+    const deposits: string[] = [];
+    const { orch, runsDir } = realOrchestratorOn(root, deposits);
+    await saveRun(runsDir, queuedRun("queued-run"));
+    const before = await readFile(join(runsDir, "queued-run.json"), "utf8");
+
+    const blocker = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("occupé") });
+    try {
+      await expect(startDesk(orch, { port: blocker.port!, tickMs: 5, publishedRefreshMs: 5 })).rejects.toThrow();
+      await Bun.sleep(40); // aucun minuteur ne doit être resté en route
+      expect(deposits).toEqual([]);
+      expect(await readFile(join(runsDir, "queued-run.json"), "utf8")).toBe(before);
+    } finally {
+      blocker.stop(true);
+    }
+  });
+
+  test("the API answers 503 until reconcile is done, then works", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const { orch, calls } = fakeOrchestrator();
+    const runtime = Object.assign(orch, {
+      reconcile: async () => {
+        await gate;
+      },
+      refreshPublished: async () => {},
+      tick: async () => {},
+    });
+    let base = "";
+    const starting = startDesk(runtime, {
+      port: 0,
+      tickMs: 60_000,
+      publishedRefreshMs: 60_000,
+      onListening: (server) => {
+        servers.push(server);
+        base = "http://127.0.0.1:" + server.port;
+      },
+    });
+    for (let i = 0; i < 100 && base === ""; i++) await Bun.sleep(5);
+    expect(base).not.toBe("");
+    expect((await post(base + "/api/draw")).status).toBe(503); // le port est lié, la reprise n'est pas finie
+    expect(calls).toEqual([]);
+    release();
+    const desk = await starting;
+    expect((await post(base + "/api/draw")).status).toBe(200);
+    expect(calls).toEqual(["draw"]);
+    desk.stop();
+  });
+
+  test("not-ready state is a 503 on /api/*", async () => {
+    const { orch, calls } = fakeOrchestrator();
+    const server = createServer(orch, { port: 0, hostname: "127.0.0.1", isReady: () => false });
+    servers.push(server);
+    const base = "http://127.0.0.1:" + server.port;
+    expect((await post(base + "/api/draw")).status).toBe(503);
+    expect((await fetch(base + "/api/snapshot")).status).toBe(503);
+    expect(calls).toEqual([]);
   });
 });

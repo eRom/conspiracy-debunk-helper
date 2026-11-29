@@ -218,6 +218,17 @@ describe("follow-up list", () => {
     expect(html).not.toContain("Relancer");
   });
 
+  test("a historical row shows the Conspiracy Watch link from its row url, and only for web urls", () => {
+    const link = 'aria-label="Ouvrir sur Conspiracy Watch"';
+    const withUrl = renderFollow(state({ snapshot: snapshot({ rows: [row({ depotStatus: "done", depotId: "d43c2a89", url: "https://www.conspiracywatch.info/x.html" })] }) }));
+    expect(withUrl).toContain(link);
+    expect(withUrl).toContain('href="https://www.conspiracywatch.info/x.html"');
+    const without = renderFollow(state({ snapshot: snapshot({ rows: [row({ depotStatus: "done", depotId: "d43c2a89" })] }) }));
+    expect(without).not.toContain(link);
+    const unsafe = renderFollow(state({ snapshot: snapshot({ rows: [row({ url: "javascript:alert(1)" })] }) }));
+    expect(unsafe).not.toContain(link);
+  });
+
   test("incomplete audit offers deposit anyway, deposit error offers deposit retry", () => {
     const html = renderFollow(state({ snapshot: snapshot({ rows: [row({ run: run("audit_incomplete") }), row({ folder: "articles/b/", run: run("deposit_error", { slug: "b", folder: "articles/b/" }) })] }) }));
     expect(html).toContain("Déposer quand même");

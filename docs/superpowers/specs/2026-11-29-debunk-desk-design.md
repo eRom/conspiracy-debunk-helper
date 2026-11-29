@@ -2,7 +2,7 @@ Intention : [docs/superpowers/intents/2026-11-29-debunk-desk-intent.md](../inten
 
 # Debunk Desk : poste de pilotage des vérifications Conspiracy Debunk
 
-Statut : proposed, 2026-11-29.
+Statut : approved, 2026-11-29.
 
 ## Intention
 
@@ -75,7 +75,7 @@ But : réduire un article à deux choix (le texte, l'agent) et un clic, puis voi
    - Agent lancé détaché du serveur, cwd = racine du projet, flux de sortie vers `app/data/runs/<slug>.log`, code de sortie capturé dans un fichier à part (le serveur peut être mort à ce moment-là).
 3. **Consigne à l'agent**, identique pour tous : « Utilise la skill conspiracy-debunk pour vérifier le dossier articles/<slug>/. » Le dossier est désigné : la skill passe sa ligne à `in-progress` puis `done` d'elle-même, et deux runs parallèles ne se disputent plus la première ligne `todo`.
 4. **Fin de l'agent.** Le serveur rejoue l'audit : `python3 .agents/skills/conspiracy-debunk/scripts/audit_verification.py articles/<slug>` depuis la racine.
-   - Vert = code 0, ligne DEPOT.md à `done`, et aucun des avertissements qui signalent un contrôle des citations sauté : « verification verbatim ignoree » (page Conspiracy Watch injoignable ou adresse absente de MISSION.md) et « aucun extrait entre « ... » ». Le script sort en 0 dans ces cas (lignes 193, 198 et 261 du 29/11). (Proposition de Claude, en attente de Romain.)
+   - Vert = code 0, ligne DEPOT.md à `done`, et aucun des avertissements qui signalent un contrôle des citations sauté : « verification verbatim ignoree » (page Conspiracy Watch injoignable ou adresse absente de MISSION.md) et « aucun extrait entre « ... » ». Le script sort en 0 dans ces cas (lignes 193, 198 et 261 du 29/11). (Proposé par Claude, validé par Romain le 29/11.)
    - Avertissement de citation : audit rejoué jusqu'à 3 fois à 10 min d'intervalle (panne réseau passagère), puis état « audit incomplet » avec un bouton « Déposer quand même ».
    - Code non nul : état « audit KO », sortie de l'audit visible, bouton « Relancer ».
    - Consigne de relance (choix de Claude) : « Utilise la skill conspiracy-debunk pour vérifier le dossier articles/<slug>/. NOTES.md et VERIFICATION.md existent déjà : je confirme que tu peux les reprendre et les corriger. Le dernier audit a échoué avec : <sortie de l'audit>. » Elle donne d'avance la confirmation que l'étape 1.3 de la skill exige avant d'écraser, sans modifier la skill. La ligne DEPOT.md reste dans l'état où l'agent l'a laissée ; la skill la repasse à `done` en fin de run. Reprise de session quand l'agent le permet, sinon run neuf avec la même consigne.

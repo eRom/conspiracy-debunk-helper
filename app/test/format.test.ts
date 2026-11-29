@@ -57,14 +57,14 @@ function row(extra: Partial<DeskRow> = {}): DeskRow {
   };
 }
 
-describe("compteurs", () => {
-  test("singulier pour 0 et 1, pluriel dès 2", () => {
+describe("counters", () => {
+  test("uses the singular for 0 and 1 and the plural from 2", () => {
     expect(countLabel(0, "déposé", "déposés")).toBe("0 déposé");
     expect(countLabel(1, "déposé", "déposés")).toBe("1 déposé");
     expect(countLabel(2, "déposé", "déposés")).toBe("2 déposés");
   });
 
-  test("compteurs du site et de Romain, séparateur de milliers lisible", () => {
+  test("formats the site counters and the user counters with a readable thousands separator", () => {
     expect(siteCounters({ total: 1400, deposes: 58, restants: 1323 })?.replace(/\s/g, " ")).toBe("1 323 restants · 58 déposés");
     expect(siteCounters({ total: 3, deposes: 1, restants: 0 })).toBe("0 restant · 1 déposé");
     expect(siteCounters(null)).toBeNull();
@@ -73,8 +73,8 @@ describe("compteurs", () => {
   });
 });
 
-describe("états", () => {
-  test("libellés et couleurs de la spec", () => {
+describe("states", () => {
+  test("labels and colours follow the spec", () => {
     const expected: Record<RunStatus, [string, string]> = {
       running: ["en cours", "green"],
       auditing: ["audit…", "green"],
@@ -98,21 +98,25 @@ describe("états", () => {
     expect(Object.keys(STATUS_VIEW).sort()).toEqual(Object.keys(expected).sort());
   });
 
-  test("ligne avec run : l'état du run ; publiée : « publié »", () => {
+  test("a row with a run shows the run state, a published row shows published", () => {
     expect(rowState(row({ run: run("audit_failed") }))).toEqual({ label: "audit KO", tone: "red" });
     expect(rowState(row({ run: run("deposited"), published: true }))).toEqual({ label: "publié", tone: "green" });
   });
 
-  test("ligne sans run : déposé avec numéro, à lancer, en cours hors app", () => {
+  test("a row without a run: deposited with a number, to launch, in progress outside the app", () => {
     expect(rowState(row({ depotStatus: "done", depotId: "d43c2a89" })).label).toBe("déposé");
     expect(rowState(row({ depotStatus: "todo" })).label).toBe("à lancer");
     expect(rowState(row({ depotStatus: "in-progress" })).label).toBe("en cours hors app");
     expect(rowState(row({ depotStatus: "done", depotId: "d43c2a89", published: true })).label).toBe("publié");
   });
-});
 
-describe("actions de ligne", () => {
-  test("une action par situation, jamais d'action sur un état sans issue", () => {
+  test("a done row without a deposit number shows French copy, never the raw status", () => {
+    expect(rowState(row({ depotStatus: "done", depotId: "NA" }))).toEqual({ label: "terminé, non déposé", tone: "yellow" });
+    expect(rowActions(row({ depotStatus: "done", depotId: "NA" }))).toEqual(["verification"]);
+  });});
+
+describe("row actions", () => {
+  test("offers the right actions per state and none on a terminal state", () => {
     expect(rowActions(row({ run: run("running") }))).toEqual(["stop"]);
     expect(rowActions(row({ run: run("agent_failed") }))).toEqual(["relaunch"]);
     expect(rowActions(row({ run: run("audit_failed") }))).toEqual(["relaunch", "verification"]);
@@ -124,7 +128,7 @@ describe("actions de ligne", () => {
     expect(rowActions(row({ depotStatus: "todo" }))).toEqual([]);
   });
 
-  test("dossier hors articles/<slug>/ : pas de VERIFICATION.md à ouvrir", () => {
+  test("a folder outside articles/<slug>/ has no VERIFICATION.md to open", () => {
     expect(slugOfFolder("articles/demo/")).toBe("demo");
     expect(slugOfFolder("autre/demo/")).toBeNull();
     expect(rowActions(row({ folder: "autre/demo/", depotStatus: "done", depotId: "d43c2a89" }))).toEqual([]);
@@ -132,15 +136,15 @@ describe("actions de ligne", () => {
 });
 
 describe("agent", () => {
-  test("nom court d'un préréglage, de son id ou de l'étiquette d'une ligne sans run", () => {
+  test("short agent name from a preset id or from the label of a row without a run", () => {
     expect(agentName(AGENTS, "claude-opus-medium")).toBe("Opus");
     expect(agentName(AGENTS, "agy-neon-high")).toBe("agy");
     expect(agentName(AGENTS, "inconnu-total")).toBe("inconnu-total");
   });
 });
 
-describe("durée", () => {
-  test("secondes, minutes, heures", () => {
+describe("duration", () => {
+  test("seconds, minutes, hours", () => {
     expect(formatDuration(4_000)).toBe("4 s");
     expect(formatDuration(12 * 60_000 + 5_000)).toBe("12 min");
     expect(formatDuration(65 * 60_000)).toBe("1 h 05");
@@ -148,29 +152,29 @@ describe("durée", () => {
   });
 });
 
-describe("détail d'un échec", () => {
-  test("audit KO : les erreurs de l'audit, pas le JSON du run", () => {
+describe("failure detail", () => {
+  test("audit failure shows the audit errors, not the run JSON", () => {
     const r = run("audit_failed", {
       lastAudit: { exitCode: 1, output: "x", errors: ["tiret cadratin ligne 4", "citation absente"], warnings: [], quoteCheckSkipped: false },
     });
     expect(detailText(r)).toBe("tiret cadratin ligne 4\ncitation absente");
   });
 
-  test("agent en échec : la note du dernier changement d'état, limitée à 6 lignes", () => {
+  test("agent failure shows the last state note, capped at 6 lines", () => {
     const note = Array.from({ length: 10 }, (_, i) => "ligne " + i).join("\n");
     const r = run("agent_failed", { history: [{ at: 0, status: "running" }, { at: 1, status: "agent_failed", note }] });
     expect(detailText(r)?.split("\n")).toHaveLength(6);
   });
 
-  test("dépôt refusé : le message du site ; état sain : rien", () => {
+  test("refused deposit shows the site message, a healthy state shows nothing", () => {
     expect(detailText(run("deposit_refused", { siteMessage: "Trop de dépôts" }))).toBe("Trop de dépôts");
     expect(detailText(run("running"))).toBeNull();
     expect(detailText(undefined)).toBeNull();
   });
 });
 
-describe("flux de l'agent", () => {
-  test("les événements de session ne s'affichent pas", () => {
+describe("agent feed", () => {
+  test("session events are not shown", () => {
     const shown = readableEvents([
       { kind: "session", text: "session", sessionId: "s" },
       { kind: "tool", text: "Bash: echo hi" },

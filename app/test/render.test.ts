@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { AgentPreset } from "../src/agents.ts";
 import type { DeskRow, DeskSnapshot } from "../src/orchestrator.ts";
 import type { RunRecord, RunStatus } from "../src/runs.ts";
-import { renderAlerts, renderDraw, renderFollow, renderHeader, renderPanel, renderRunning, type ViewState } from "../web/render.ts";
+import { applySnapshot, renderAlerts, renderDraw, renderFollow, renderHeader, renderPanel, renderRunning, type ViewState } from "../web/render.ts";
 
 const AGENTS: AgentPreset[] = [
   { id: "claude-opus-medium", label: "Claude Opus 5.5 · medium", kind: "claude", model: "claude-opus-5-5", effort: "medium" },
@@ -10,6 +10,17 @@ const AGENTS: AgentPreset[] = [
 ];
 
 const EVIL = '<img src=x onerror="alert(1)">';
+// Charges qui sortiraient d'un attribut entre guillemets doubles ou simples.
+const BREAKOUT_DOUBLE = 'x" onfocus="y';
+const BREAKOUT_SINGLE = "x' onfocus='y";
+
+/** Les guillemets sont neutralisés : jamais de séquence onfocus=" ou onfocus=' dans la sortie. */
+function expectNoAttributeBreakout(html: string) {
+  expect(html).not.toContain('onfocus="');
+  expect(html).not.toContain("onfocus='");
+  expect(html).toContain("onfocus=&quot;y");
+  expect(html).toContain("onfocus=&#39;y");
+}
 
 function run(status: RunStatus, extra: Partial<RunRecord> = {}): RunRecord {
   return {
@@ -77,30 +88,30 @@ function expectOnlyButtonsAreActionable(html: string) {
 
 const primaries = (html: string) => (html.match(/class="btn btn-primary/g) ?? []).length;
 
-describe("en-tête", () => {
-  test("nom en texte brut et compteurs", () => {
+describe("header", () => {
+  test("plain-text product name and counters", () => {
     const html = renderHeader(state());
     expect(html).toContain("Conspiracy Debunk");
     expect(html.replace(/\s/g, " ")).toContain("1 323 restants · 58 déposés");
     expect(html).toContain("toi : 6 déposés, 0 publié");
   });
 
-  test("sans compteurs du site, ceux de Romain restent", () => {
+  test("without site counters, the user counters remain", () => {
     const html = renderHeader(state({ snapshot: snapshot({ site: null }) }));
     expect(html).not.toContain("restant");
     expect(html).toContain("toi : 6 déposés");
   });
 });
 
-describe("tirage", () => {
-  test("rien de tiré : « Tirer un article » est la seule action primaire", () => {
+describe("draw", () => {
+  test("nothing drawn: the draw button is the only primary action", () => {
     const html = renderDraw(state());
     expect(html).toContain("Tirer un article");
     expect(html).not.toContain("Lancer");
     expect(primaries(html)).toBe(1);
   });
 
-  test("texte tiré : « Lancer » devient la primaire, « Un autre » et le choix d'agent sont là", () => {
+  test("text drawn: launch becomes the primary action, with the other-text button and the agent choice", () => {
     const html = renderDraw(state({ snapshot: snapshot({ draw: drawn }) }));
     expect(html).toContain("Un autre");
     expect(html).not.toContain("Tirer un article");
@@ -114,32 +125,38 @@ describe("tirage", () => {
     expectOnlyButtonsAreActionable(html);
   });
 
-  test("fin de tirage et erreur de tirage", () => {
+  test("end of draw and draw error", () => {
     expect(renderDraw(state({ snapshot: snapshot({ draw: { finished: true } }) }))).toContain("Tous les textes ont reçu une vérification.");
     expect(renderDraw(state({ drawError: "site injoignable" }))).toContain("site injoignable");
   });
 
-  test("un lien qui n'est pas http(s) n'est jamais rendu cliquable", () => {
+  test("a drawn title or URL cannot break out of an attribute", () => {
+    const double = renderDraw(state({ snapshot: snapshot({ draw: { ...drawn, titre: BREAKOUT_DOUBLE, url: "https://x.org/" + BREAKOUT_DOUBLE } }) }));
+    const single = renderDraw(state({ snapshot: snapshot({ draw: { ...drawn, titre: BREAKOUT_SINGLE, url: "https://x.org/" + BREAKOUT_SINGLE } }) }));
+    expectNoAttributeBreakout(double + single);
+  });
+
+  test("a link that is not http(s) is never rendered clickable", () => {
     const html = renderDraw(state({ snapshot: snapshot({ draw: { ...drawn, url: "javascript:alert(1)" } }) }));
     expect(html).not.toContain("javascript:");
   });
 });
 
-describe("alertes", () => {
-  test("file en pause : bouton « Reprendre les dépôts » ; message d'action échappé", () => {
+describe("alerts", () => {
+  test("paused queue shows the resume button, the action notice is escaped", () => {
     const html = renderAlerts(state({ snapshot: snapshot({ queuePaused: true }), notice: EVIL }));
     expect(html).toContain("Reprendre les dépôts");
     expect(html).not.toContain("<img");
     expect(renderAlerts(state())).toBe("");
   });
 
-  test("connexion au serveur perdue : message visible", () => {
+  test("lost server connection shows a visible message", () => {
     expect(renderAlerts(state({ offline: true }))).toContain("Connexion au serveur perdue");
   });
 });
 
-describe("en cours", () => {
-  test("rangée ouvrable, durée, agent et dernière étape lisible", () => {
+describe("running", () => {
+  test("openable row with duration, agent and readable last step", () => {
     const snap = snapshot({ running: [{ run: run("running"), lastEvent: { kind: "tool", text: "Bash: echo hi" } }] });
     const html = renderRunning(state({ snapshot: snap }));
     expect(html).toContain("En cours");
@@ -151,22 +168,29 @@ describe("en cours", () => {
     expectOnlyButtonsAreActionable(html);
   });
 
-  test("l'événement en direct prend le pas sur celui de l'instantané", () => {
+  test("a run title cannot break out of an attribute", () => {
+    const html = [BREAKOUT_DOUBLE, BREAKOUT_SINGLE]
+      .map((title) => renderRunning(state({ snapshot: snapshot({ running: [{ run: run("running", { title, slug: "demo" }) }] }) })))
+      .join("");
+    expectNoAttributeBreakout(html);
+  });
+
+  test("the live event takes precedence over the snapshot one", () => {
     const snap = snapshot({ running: [{ run: run("running"), lastEvent: { kind: "text", text: "ancien" } }] });
     const html = renderRunning(state({ snapshot: snap, live: { demo: { kind: "text", text: "récent" } } }));
     expect(html).toContain("récent");
     expect(html).not.toContain("ancien");
   });
 
-  test("titre d'un texte du site échappé ; aucun run : message", () => {
+  test("site title is escaped, no run shows a message", () => {
     const snap = snapshot({ running: [{ run: run("running", { title: EVIL }) }] });
     expect(renderRunning(state({ snapshot: snap }))).not.toContain("<img");
     expect(renderRunning(state())).toContain("Aucun article en cours.");
   });
 });
 
-describe("suivi", () => {
-  test("audit KO : état, sortie de l'audit, Relancer ; les plus récentes d'abord", () => {
+describe("follow-up list", () => {
+  test("audit failure shows state, audit output and relaunch, newest rows first", () => {
     const failed = run("audit_failed", {
       lastAudit: { exitCode: 1, output: "x", errors: ["tiret cadratin ligne 4"], warnings: [], quoteCheckSkipped: false },
     });
@@ -186,7 +210,7 @@ describe("suivi", () => {
     expectOnlyButtonsAreActionable(html);
   });
 
-  test("ligne historique : agent « inconnu », « déposé » neutre, pas d'action de relance", () => {
+  test("historical row: unknown agent, neutral deposited state, no relaunch action", () => {
     const snap = snapshot({ rows: [row({ depotStatus: "done", depotId: "d43c2a89" })] });
     const html = renderFollow(state({ snapshot: snap }));
     expect(html).toContain("inconnu");
@@ -194,28 +218,56 @@ describe("suivi", () => {
     expect(html).not.toContain("Relancer");
   });
 
-  test("audit incomplet : « Déposer quand même » ; dépôt en erreur : « Relancer le dépôt »", () => {
+  test("incomplete audit offers deposit anyway, deposit error offers deposit retry", () => {
     const html = renderFollow(state({ snapshot: snapshot({ rows: [row({ run: run("audit_incomplete") }), row({ folder: "articles/b/", run: run("deposit_error", { slug: "b", folder: "articles/b/" }) })] }) }));
     expect(html).toContain("Déposer quand même");
     expect(html).toContain("Relancer le dépôt");
   });
 
-  test("un run en cours s'arrête depuis « En cours » seulement, pas en double dans le suivi", () => {
+  test("a running run is stopped from the running block only, not duplicated in the follow-up list", () => {
     const html = renderFollow(state({ snapshot: snapshot({ rows: [row({ run: run("running") })] }) }));
     expect(html).toContain("en cours");
     expect(html).not.toContain("Arrêter");
   });
 
-  test("titres et messages venus de l'extérieur sont échappés", () => {
+  test("a follow-up row cannot break out of an attribute through its title or URL", () => {
+    const html = [BREAKOUT_DOUBLE, BREAKOUT_SINGLE]
+      .map((title) =>
+        renderFollow(state({ snapshot: snapshot({ rows: [row({ title, depotStatus: "done", depotId: "d43c2a89", run: run("deposited", { url: "https://x.org/" + title }) })] }) })),
+      )
+      .join("");
+    expectNoAttributeBreakout(html);
+  });
+
+  test("titles and messages coming from outside are escaped", () => {
     const snap = snapshot({ rows: [row({ title: EVIL, run: run("deposit_refused", { siteMessage: EVIL }) })] });
     expect(renderFollow(state({ snapshot: snap }))).not.toContain("<img");
   });
 });
 
-describe("panneau de suivi", () => {
+describe("snapshot handling", () => {
+  test("a snapshot is authoritative: stale live events are dropped, even for a run still running", () => {
+    const s = state({ live: { demo: { kind: "text", text: "stale" }, gone: { kind: "text", text: "old" } } });
+    applySnapshot(s, snapshot({ running: [{ run: run("running"), lastEvent: { kind: "text", text: "newer" } }] }));
+    expect(s.live).toEqual({});
+    expect(renderRunning(s)).toContain("newer");
+    expect(renderRunning(s)).not.toContain("stale");
+  });
+
+  test("the selected agent falls back to the first preset when it no longer exists", () => {
+    const s = state({ agentId: "removed-agent" });
+    applySnapshot(s, snapshot());
+    expect(s.agentId).toBe("claude-opus-medium");
+    const kept = state({ agentId: "agy-neon-high" });
+    applySnapshot(kept, snapshot());
+    expect(kept.agentId).toBe("agy-neon-high");
+  });
+});
+
+describe("follow-up panel", () => {
   const panel = { slug: "demo", title: "Demo", mode: "progress" as const, events: [], verification: null, error: null };
 
-  test("flux lisible : outil en mono, texte en prose, résultat et erreur colorés, jamais de JSON", () => {
+  test("readable feed: tool in mono, text as prose, coloured result and error, never JSON", () => {
     const html = renderPanel(
       state({
         panel: {
@@ -239,20 +291,20 @@ describe("panneau de suivi", () => {
     expectOnlyButtonsAreActionable(html);
   });
 
-  test("texte d'agent échappé ; panneau vide ; erreur de chargement", () => {
+  test("agent text is escaped, empty panel, loading error", () => {
     expect(renderPanel(state({ panel: { ...panel, events: [{ kind: "text", text: EVIL }] } }))).not.toContain("<img");
     expect(renderPanel(state({ panel }))).toContain("Aucune étape pour l'instant.");
     expect(renderPanel(state({ panel: { ...panel, error: "aucune VERIFICATION.md pour demo" } }))).toContain("aucune VERIFICATION.md pour demo");
   });
 
-  test("VERIFICATION.md en texte brut échappé, sans action primaire", () => {
+  test("VERIFICATION.md as escaped plain text, without a primary action", () => {
     const html = renderPanel(state({ panel: { ...panel, mode: "verification", verification: "# Titre\n" + EVIL } }));
     expect(html).toContain('<pre class="doc">');
     expect(html).not.toContain("<img");
     expect(primaries(html)).toBe(0);
   });
 
-  test("pas de panneau ouvert : rien", () => {
+  test("no open panel renders nothing", () => {
     expect(renderPanel(state())).toBe("");
   });
 });

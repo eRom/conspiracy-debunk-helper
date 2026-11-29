@@ -1,6 +1,7 @@
 import type { DeskEvent, DeskSnapshot } from "../src/orchestrator.ts";
 import type { ProgressEvent } from "../src/stream.ts";
 import {
+  applySnapshot,
   renderAlerts,
   renderDraw,
   renderFollow,
@@ -97,14 +98,6 @@ async function post(path: string, body: unknown = {}): Promise<{ error: string |
   } catch {
     return { error: "serveur injoignable", data: null };
   }
-}
-
-function applySnapshot(snapshot: DeskSnapshot): void {
-  state.snapshot = snapshot;
-  if (!snapshot.agents.some((agent) => agent.id === state.agentId)) state.agentId = snapshot.agents[0]?.id ?? "";
-  // L'événement en direct ne vaut que pour un run encore en cours.
-  const running = new Set(snapshot.running.filter((entry) => entry.run.status === "running").map((entry) => entry.run.slug));
-  for (const slug of Object.keys(state.live)) if (!running.has(slug)) delete state.live[slug];
 }
 
 // ---------------------------------------------------------------- panneau de suivi
@@ -240,7 +233,7 @@ function connect(): void {
   source.onmessage = (message) => {
     const event = JSON.parse(message.data) as DeskEvent;
     if (event.type === "snapshot") {
-      applySnapshot(event.snapshot);
+      applySnapshot(state, event.snapshot);
     } else if (event.event.kind !== "session") {
       state.live[event.slug] = event.event;
       if (state.panel?.slug === event.slug) refreshProgressSoon();
@@ -253,7 +246,7 @@ async function start(): Promise<void> {
   render();
   try {
     const res = await fetch("/api/snapshot");
-    if (res.ok) applySnapshot((await res.json()) as DeskSnapshot);
+    if (res.ok) applySnapshot(state, (await res.json()) as DeskSnapshot);
   } catch {
     state.offline = true;
   }

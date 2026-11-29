@@ -54,6 +54,14 @@ const ACTION_LABELS: Record<RowAction, string> = {
   verification: "Voir VERIFICATION.md",
 };
 
+/** Applique un instantané du serveur : il fait foi, donc tout événement en direct plus ancien est abandonné. */
+export function applySnapshot(state: ViewState, snapshot: DeskSnapshot): void {
+  state.snapshot = snapshot;
+  if (!snapshot.agents.some((agent) => agent.id === state.agentId)) state.agentId = snapshot.agents[0]?.id ?? "";
+  // Après une reconnexion, un événement en direct périmé masquerait la dernière étape plus récente de l'instantané.
+  state.live = {};
+}
+
 /** Échappe tout texte venu de l'extérieur (titres du site, sorties d'agent) avant de l'insérer dans le HTML. */
 export function esc(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");

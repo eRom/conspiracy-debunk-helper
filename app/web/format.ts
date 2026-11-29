@@ -76,7 +76,10 @@ export function rowAgent(row: DeskRow, agents: AgentPreset[]): string {
 export function rowState(row: DeskRow): { label: string; tone: Tone } {
   if (row.published) return STATUS_VIEW.published;
   if (row.run) return STATUS_VIEW[row.run.status];
-  if (row.depotStatus === "done" && isRealDepotId(row.depotId)) return STATUS_VIEW.deposited;
+  if (row.depotStatus === "done") {
+    // Une ligne « done » sans numéro de dépôt : vérifiée côté dossier, mais rien n'est parti vers le site.
+    return isRealDepotId(row.depotId) ? STATUS_VIEW.deposited : { label: "terminé, non déposé", tone: "yellow" };
+  }
   if (row.depotStatus === "todo") return { label: "à lancer", tone: "neutral" };
   if (row.depotStatus === "in-progress") return { label: "en cours hors app", tone: "green" };
   return { label: row.depotStatus, tone: "neutral" };

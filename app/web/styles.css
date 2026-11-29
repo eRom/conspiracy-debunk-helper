@@ -162,13 +162,14 @@ a:focus-visible {
 }
 
 .btn-link {
-  padding: 0 var(--sp-1);
+  padding: 0 var(--sp-2);
   background-color: transparent;
-  color: var(--label-3);
+  color: var(--link);
 }
 
 .btn-link:hover:not(:disabled) {
   background-image: none;
+  background-color: var(--fill-hover-row);
   color: var(--link-hover);
 }
 

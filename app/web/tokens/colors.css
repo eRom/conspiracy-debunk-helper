@@ -1,0 +1,29 @@
+:root{
+/* Surfaces */
+--surface-backdrop:#0B0B0C;--surface-window:#151516;--surface-sidebar:#1C1C1E;--surface-panel:#1A1A1C;--surface-recessed-solid:#121213;
+--surface-popover:rgba(40,40,42,0.94);--surface-recessed:rgba(0,0,0,0.28);--surface-recessed-soft:rgba(0,0,0,0.14);--surface-hud:rgba(0,0,0,0.62);
+/* White overlays (fills) */
+--fill-subtle:rgba(255,255,255,0.03);--fill-hover:rgba(255,255,255,0.05);--fill-hover-row:rgba(255,255,255,0.06);--fill-control:rgba(255,255,255,0.07);--fill-tab-active:rgba(255,255,255,0.08);--fill-selected:rgba(255,255,255,0.09);--fill-active:rgba(255,255,255,0.10);--fill-close-hover:rgba(255,255,255,0.10);
+/* Separators */
+--separator:rgba(255,255,255,0.06);--separator-strong:rgba(255,255,255,0.07);--separator-toolbar:rgba(255,255,255,0.10);--border-window:rgba(255,255,255,0.10);--border-field:rgba(255,255,255,0.08);--border-checkbox:rgba(255,255,255,0.28);--rule-terminal:rgba(255,255,255,0.22);
+/* Labels */
+--label-strong:#FFFFFF;--label-hover:rgba(255,255,255,0.92);--label-1:rgba(255,255,255,0.88);--label-row:rgba(255,255,255,0.78);--label-project:rgba(255,255,255,0.62);--label-2:rgba(255,255,255,0.60);--label-icon:rgba(255,255,255,0.55);--label-tab:rgba(255,255,255,0.50);--label-icon-muted:rgba(255,255,255,0.45);--label-3:rgba(255,255,255,0.42);--label-ignored:rgba(255,255,255,0.40);--label-caption:rgba(255,255,255,0.38);--label-placeholder:rgba(255,255,255,0.38);--label-chevron:rgba(255,255,255,0.35);--label-shortcut:rgba(255,255,255,0.32);--label-4:rgba(255,255,255,0.25);
+/* System accents (macOS dark) */
+--accent-blue:#0A84FF;--accent-blue-text:#409CFF;--accent-green:#30D158;--accent-red:#FF453A;--accent-orange:#FF9F0A;--accent-yellow:#FFD60A;--accent-purple:#BF5AF2;
+--accent-blue-tint:rgba(10,132,255,0.18);--accent-blue-select:rgba(10,132,255,0.16);--accent-blue-soft:rgba(10,132,255,0.10);--accent-blue-ring:rgba(10,132,255,0.55);--accent-blue-focus:rgba(10,132,255,0.32);
+--accent-green-halo:rgba(48,209,88,0.16);--accent-yellow-halo:rgba(255,214,10,0.16);--diff-add-bg:rgba(48,209,88,0.09);--diff-add-num:rgba(48,209,88,0.65);
+/* Window traffic lights */
+--traffic-close:#FF5F57;--traffic-minimize:#FEBC2E;--traffic-zoom:#28C840;
+/* ANSI normal */
+--ansi-black:#1E1E20;--ansi-red:#FF6961;--ansi-green:#A8D672;--ansi-yellow:#FFD60A;--ansi-blue:#3AA0FF;--ansi-magenta:#C58AF9;--ansi-cyan:#64C3F5;--ansi-white:#D4D4D6;
+/* ANSI bright */
+--ansi-bright-black:#5A5A5E;--ansi-bright-red:#FF8A80;--ansi-bright-green:#C2E89A;--ansi-bright-yellow:#FFE566;--ansi-bright-blue:#7DBBFF;--ansi-bright-magenta:#DDB3FF;--ansi-bright-cyan:#9ADCF9;--ansi-bright-white:#FFFFFF;
+--terminal-fg:rgba(255,255,255,0.86);--terminal-cursor:rgba(255,255,255,0.88);--powerline-ink:#0E1116;
+/* File-type glyphs */
+--glyph-md:#5BD47E;--glyph-ts:#4A9EFF;--glyph-json:#F5A524;--glyph-mjs:#A78BFA;--glyph-lock:#F472B6;--glyph-git:#F05133;
+/* Semantic aliases */
+--text-body:var(--label-1);--text-secondary:var(--label-2);--text-tertiary:var(--label-3);--text-disabled:var(--label-4);
+--status-running:var(--accent-green);--status-waiting:var(--accent-yellow);--status-error:var(--accent-red);--status-idle:var(--label-shortcut);
+--git-modified:var(--accent-orange);--git-untracked:var(--accent-green);--git-added:var(--accent-green);--git-deleted:var(--accent-red);
+--focus-ring:var(--accent-blue);--action-primary:var(--accent-blue);--link:var(--accent-blue-text);--link-hover:var(--ansi-bright-blue);
+}

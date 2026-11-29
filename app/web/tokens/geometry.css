@@ -1,0 +1,13 @@
+:root{
+--grid:4px;
+--titlebar-h:52px;--header-h:48px;--diff-header-h:38px;--control-h:28px;--button-h:26px;--button-sm-h:22px;--row-sidebar-h:30px;--row-caption-h:26px;--row-tree-h:26px;--row-file-h:25px;--row-menu-h:26px;--row-server-h:46px;
+--sidebar-w:248px;--panel-terminal-w:420px;--panel-browser-w:520px;--panel-changes-w:660px;--panel-files-w:660px;--tree-changes-w:236px;--tree-files-w:250px;--menu-w:220px;--tab-max-w:280px;--collapsed-header-pad:132px;
+--radius-keycap:4px;--radius-checkbox:4px;--radius-menu-item:5px;--radius-tree-row:5px;--radius-control:6px;--radius-field:7px;--radius-swatch:8px;--radius-menu:9px;--radius-window:12px;--radius-full:50%;
+--traffic-size:12px;--traffic-gap:8px;--traffic-x:20px;--status-dot:9px;
+--shadow-window:0 0 0 1px rgba(255,255,255,0.10),0 30px 80px rgba(0,0,0,0.55);
+--shadow-popover:0 0 0 0.5px rgba(0,0,0,0.7),inset 0 0 0 1px rgba(255,255,255,0.10),0 14px 36px rgba(0,0,0,0.5);
+--shadow-field:inset 0 0 0 1px rgba(255,255,255,0.08);
+--shadow-field-focus:inset 0 0 0 1px #0A84FF,0 0 0 3px rgba(10,132,255,0.32);
+--divider-right:inset -1px 0 0 rgba(255,255,255,0.06);/* @kind shadow */--divider-left:inset 1px 0 0 rgba(255,255,255,0.07);/* @kind shadow */--divider-top:inset 0 1px 0 rgba(255,255,255,0.06);/* @kind shadow */
+--blur-popover:blur(24px) saturate(1.6);/* @kind other */
+}

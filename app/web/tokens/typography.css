@@ -1,0 +1,10 @@
+:root{
+--font-ui:-apple-system,BlinkMacSystemFont,'SF Pro Text','Helvetica Neue',Helvetica,Arial,sans-serif;
+--font-mono:'SF Mono',ui-monospace,'JetBrains Mono',Menlo,monospace;
+--font-icon:'Material Symbols Rounded';
+--text-title:22px;--text-h2:17px;--text-headline:15px;--text-md-body:13.5px;--text-body-size:13px;--text-tab:12.5px;--text-small:12px;--text-meta:11.5px;--text-caption:11px;--text-status:10.5px;--text-badge:9.5px;
+--weight-regular:400;--weight-medium:500;--weight-semibold:600;--weight-bold:700;
+--lh-terminal:1.55;/* @kind font */--lh-diff:1.65;/* @kind font */--lh-md:1.5;/* @kind font */--lh-title:1.25;/* @kind font */
+--text-mono-terminal:12.5px;--text-mono-diff:12px;--text-mono-context:11.5px;
+--icon-wght:300;/* @kind font */--icon-sm:14px;--icon-md:15px;--icon-lg:16px;--icon-xl:18px;
+}

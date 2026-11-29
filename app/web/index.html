@@ -2,10 +2,22 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
 <title>Conspiracy Debunk</title>
+<link rel="stylesheet" href="./styles.css">
 </head>
-<body>
-<div id="app"></div>
+<body class="eds-root">
+<div class="shell">
+  <main class="main">
+    <header class="topbar" id="r-header"></header>
+    <div class="alerts" id="r-alerts"></div>
+    <section class="draw" id="r-draw" aria-label="Tirage"></section>
+    <section class="list" id="r-running" aria-label="En cours"></section>
+    <section class="list" id="r-follow" aria-label="Suivi"></section>
+  </main>
+  <aside class="panel" id="r-panel" aria-label="Suivi d'un article" hidden></aside>
+</div>
 <script type="module" src="./app.ts"></script>
 </body>
 </html>

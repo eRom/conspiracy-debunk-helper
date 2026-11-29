@@ -1,2 +1,265 @@
-// Tâche 8 remplit ce fichier (interface du bureau) ; il n'existe ici que pour que l'import HTML du serveur se résolve.
-export {};
+import type { DeskEvent, DeskSnapshot } from "../src/orchestrator.ts";
+import type { ProgressEvent } from "../src/stream.ts";
+import {
+  renderAlerts,
+  renderDraw,
+  renderFollow,
+  renderHeader,
+  renderPanel,
+  renderRunning,
+  type PanelMode,
+  type ViewState,
+} from "./render.ts";
+
+const state: ViewState = {
+  snapshot: null,
+  agentId: "",
+  drawing: false,
+  launching: false,
+  drawError: null,
+  notice: null,
+  offline: false,
+  live: {},
+  now: Date.now(),
+  panel: null,
+};
+
+const CLOCK_MS = 10_000;
+const PROGRESS_REFRESH_MS = 300;
+const RUN_ACTIONS = new Set(["stop", "relaunch", "deposit-anyway", "retry-deposit"]);
+
+const byId = (id: string) => document.getElementById(id) as HTMLElement;
+const lastHtml = new Map<string, string>();
+
+/** Remplace le contenu d'une zone seulement s'il a changé, en gardant le focus clavier sur le même bouton. */
+function patch(id: string, html: string): void {
+  if (lastHtml.get(id) === html) return;
+  lastHtml.set(id, html);
+  const el = byId(id);
+  const active = document.activeElement as HTMLElement | null;
+  const focusKey = active && el.contains(active) ? active.dataset.key : undefined;
+  el.innerHTML = html;
+  if (focusKey) el.querySelector<HTMLElement>('[data-key="' + CSS.escape(focusKey) + '"]')?.focus();
+}
+
+function renderPanelRegion(): void {
+  const panelEl = byId("r-panel");
+  panelEl.hidden = state.panel === null;
+  const body = document.getElementById("panel-body");
+  const wasAtBottom = !body || body.scrollHeight - body.scrollTop - body.clientHeight < 24;
+  const previousTop = body?.scrollTop ?? 0;
+  const html = renderPanel(state);
+  const changed = lastHtml.get("r-panel") !== html;
+  patch("r-panel", html);
+  if (!changed) return;
+  const next = document.getElementById("panel-body");
+  if (!next) return;
+  // Le flux colle au bas tant qu'on y est ; ailleurs, la lecture en cours n'est pas déplacée.
+  next.scrollTop = state.panel?.mode === "progress" && wasAtBottom ? next.scrollHeight : previousTop;
+}
+
+function render(): void {
+  state.now = Date.now();
+  patch("r-header", renderHeader(state));
+  patch("r-alerts", renderAlerts(state));
+  patch("r-draw", renderDraw(state));
+  patch("r-running", renderRunning(state));
+  patch("r-follow", renderFollow(state));
+  renderPanelRegion();
+}
+
+let renderQueued = false;
+/** Regroupe les rendus déclenchés en rafale (un flux d'agent peut émettre plusieurs événements à la fois). */
+function scheduleRender(): void {
+  if (renderQueued) return;
+  renderQueued = true;
+  setTimeout(() => {
+    renderQueued = false;
+    render();
+  }, 0);
+}
+
+async function readError(res: Response): Promise<string> {
+  try {
+    const body = (await res.json()) as { error?: string };
+    return body.error ?? "erreur " + res.status;
+  } catch {
+    return "erreur " + res.status;
+  }
+}
+
+/** POST JSON en même origine ; rend null en cas de succès, sinon le message d'erreur à afficher. */
+async function post(path: string, body: unknown = {}): Promise<{ error: string | null; data: any }> {
+  try {
+    const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    if (!res.ok) return { error: await readError(res), data: null };
+    return { error: null, data: await res.json() };
+  } catch {
+    return { error: "serveur injoignable", data: null };
+  }
+}
+
+function applySnapshot(snapshot: DeskSnapshot): void {
+  state.snapshot = snapshot;
+  if (!snapshot.agents.some((agent) => agent.id === state.agentId)) state.agentId = snapshot.agents[0]?.id ?? "";
+  // L'événement en direct ne vaut que pour un run encore en cours.
+  const running = new Set(snapshot.running.filter((entry) => entry.run.status === "running").map((entry) => entry.run.slug));
+  for (const slug of Object.keys(state.live)) if (!running.has(slug)) delete state.live[slug];
+}
+
+// ---------------------------------------------------------------- panneau de suivi
+
+let panelToken = 0;
+let refreshTimer: number | undefined;
+
+async function loadPanel(): Promise<void> {
+  const panel = state.panel;
+  if (!panel) return;
+  const token = ++panelToken;
+  const { slug, mode } = panel;
+  try {
+    const res = await fetch("/api/runs/" + encodeURIComponent(slug) + "/" + (mode === "progress" ? "progress" : "verification"));
+    if (token !== panelToken || state.panel?.slug !== slug || state.panel.mode !== mode) return;
+    if (res.status === 404) {
+      state.panel.error = mode === "progress" ? "Aucun suivi disponible pour ce dossier." : "Pas de VERIFICATION.md pour ce dossier.";
+    } else if (!res.ok) {
+      state.panel.error = await readError(res);
+    } else if (mode === "progress") {
+      state.panel.events = (await res.json()) as ProgressEvent[];
+      state.panel.error = null;
+    } else {
+      state.panel.verification = await res.text();
+      state.panel.error = null;
+    }
+  } catch {
+    if (token === panelToken && state.panel) state.panel.error = "serveur injoignable";
+  }
+  scheduleRender();
+}
+
+function openPanel(slug: string, title: string, mode: PanelMode): void {
+  state.panel = { slug, title, mode, events: [], verification: null, error: null };
+  render();
+  void loadPanel();
+}
+
+/** Un événement de flux pour le dossier ouvert : relit la liste complète, ce qui évite tout doublon avec la première lecture. */
+function refreshProgressSoon(): void {
+  if (refreshTimer !== undefined) return;
+  refreshTimer = window.setTimeout(() => {
+    refreshTimer = undefined;
+    if (state.panel?.mode === "progress") void loadPanel();
+  }, PROGRESS_REFRESH_MS);
+}
+
+// ---------------------------------------------------------------- actions
+
+async function runAction(action: string, button: HTMLElement): Promise<void> {
+  const { slug = "", title = "", text = "", agent = "", mode = "" } = button.dataset;
+  switch (action) {
+    case "draw": {
+      state.drawing = true;
+      state.drawError = null;
+      render();
+      const { error } = await post("/api/draw");
+      state.drawing = false;
+      state.drawError = error;
+      break;
+    }
+    case "launch": {
+      state.launching = true;
+      state.drawError = null;
+      render();
+      const { error } = await post("/api/launch", { textId: text, agentId: state.agentId });
+      state.launching = false;
+      state.drawError = error;
+      break;
+    }
+    case "agent":
+      state.agentId = agent;
+      break;
+    case "open-panel":
+      openPanel(slug, title, "progress");
+      return;
+    case "open-verification":
+      openPanel(slug, title, "verification");
+      return;
+    case "panel-mode":
+      if (state.panel && state.panel.mode !== mode) {
+        state.panel = { ...state.panel, mode: mode as PanelMode, error: null };
+        render();
+        void loadPanel();
+        return;
+      }
+      break;
+    case "close-panel":
+      state.panel = null;
+      panelToken++;
+      break;
+    case "dismiss-notice":
+      state.notice = null;
+      break;
+    case "resume-queue": {
+      state.notice = (await post("/api/queue/resume")).error;
+      break;
+    }
+    default:
+      if (RUN_ACTIONS.has(action)) {
+        if (action === "relaunch") delete state.live[slug];
+        state.notice = (await post("/api/runs/" + encodeURIComponent(slug) + "/" + action)).error;
+      }
+  }
+  render();
+}
+
+document.addEventListener("click", (event) => {
+  const button = (event.target as Element).closest<HTMLElement>("button[data-action]");
+  if (button) void runAction(button.dataset.action ?? "", button);
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && state.panel) {
+    state.panel = null;
+    panelToken++;
+    render();
+  }
+});
+
+// ---------------------------------------------------------------- direct
+
+function connect(): void {
+  const source = new EventSource("/api/events");
+  source.onopen = () => {
+    state.offline = false;
+    scheduleRender();
+  };
+  source.onerror = () => {
+    state.offline = true;
+    scheduleRender();
+  };
+  source.onmessage = (message) => {
+    const event = JSON.parse(message.data) as DeskEvent;
+    if (event.type === "snapshot") {
+      applySnapshot(event.snapshot);
+    } else if (event.event.kind !== "session") {
+      state.live[event.slug] = event.event;
+      if (state.panel?.slug === event.slug) refreshProgressSoon();
+    }
+    scheduleRender();
+  };
+}
+
+async function start(): Promise<void> {
+  render();
+  try {
+    const res = await fetch("/api/snapshot");
+    if (res.ok) applySnapshot((await res.json()) as DeskSnapshot);
+  } catch {
+    state.offline = true;
+  }
+  render();
+  connect();
+  setInterval(render, CLOCK_MS);
+}
+
+void start();

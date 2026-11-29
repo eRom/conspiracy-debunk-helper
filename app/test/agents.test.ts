@@ -121,6 +121,22 @@ describe("launchDetached", () => {
     expect(await waitFor(() => !isAlive(pid), 2000)).toBe(true);
   });
 
+  test("launchDetached rejects a missing cwd without an uncaught error", async () => {
+    const uncaught: unknown[] = [];
+    const onUncaught = (error: unknown) => uncaught.push(error);
+    process.on("uncaughtException", onUncaught);
+    try {
+      expect(() =>
+        launchDetached(["/bin/sh", "-c", "echo hi"], join(dir, "m.log"), join(dir, "m.exit"), "/nonexistent-dir-desk"),
+      ).toThrow("no pid");
+      // laisse l'événement 'error' asynchrone du child se produire
+      await Bun.sleep(300);
+      expect(uncaught).toEqual([]);
+    } finally {
+      process.off("uncaughtException", onUncaught);
+    }
+  });
+
   test("agent env drops session variables", async () => {
     process.env.CLAUDECODE = "1";
     const logPath = join(dir, "e.log");

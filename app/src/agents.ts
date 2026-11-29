@@ -57,6 +57,8 @@ export function launchDetached(cmd: string[], logPath: string, exitPath: string,
     stdio: "ignore",
     env: childEnv({ DESK_LOG: logPath, DESK_EXIT: exitPath }),
   });
+  // Sans écouteur, un cwd inexistant émet un 'error' (ENOENT) non géré qui ferait tomber le serveur.
+  child.on("error", () => {});
   child.unref();
   if (child.pid === undefined) throw new Error("agent launch failed: no pid");
   return child.pid;

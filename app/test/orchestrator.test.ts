@@ -16,12 +16,23 @@ const AGENT = "claude-opus-medium";
 const MINUTE = 60_000;
 
 const green: AuditResult = { exitCode: 0, output: "OK", errors: [], warnings: [], quoteCheckSkipped: false };
+// Page de l'article illisible pendant l'audit : passager, l'audit est rejoué.
 const incomplete: AuditResult = {
   exitCode: 0,
-  output: "[AVERTISSEMENT] verification verbatim ignoree",
+  output: "[AVERTISSEMENT] Impossible de recuperer https://x (timeout) ; verification verbatim ignoree.",
   errors: [],
-  warnings: ["verification verbatim ignoree"],
+  warnings: ["Impossible de recuperer https://x (timeout) ; verification verbatim ignoree."],
   quoteCheckSkipped: true,
+  quoteCheckRetryable: true,
+};
+// Item sans citation (un lien mort, par exemple) : le même avertissement reviendrait à chaque rejeu.
+const noQuote: AuditResult = {
+  exitCode: 0,
+  output: "[AVERTISSEMENT] Item 6 : aucun extrait entre « ... » sur la premiere ligne.",
+  errors: [],
+  warnings: ["Item 6 : aucun extrait entre « ... » sur la premiere ligne."],
+  quoteCheckSkipped: true,
+  quoteCheckRetryable: false,
 };
 const failed: AuditResult = { exitCode: 1, output: "[ERREUR] tiret cadratin", errors: ["tiret cadratin"], warnings: [], quoteCheckSkipped: false };
 
@@ -1102,6 +1113,23 @@ describe("final wave: deposit gate (I2, I3)", () => {
     // l'audit rejoué voit une ligne à todo : refus, jamais de dépôt
     expect(runOf(ctx, run.slug).status).toBe("audit_failed");
     expect(ctx.deposits).toHaveLength(1);
+  });
+
+  test("an item without a quote waits for the human at once, without replaying the audit", async () => {
+    const ctx = await setup({ auditRetries: 3, auditRetryDelayMs: 10 * MINUTE });
+    ctx.auditResults.push(noQuote, noQuote);
+    const run = await launchText(ctx, "T1", "Premier texte à vérifier");
+    await finishAgent(ctx, run);
+    const t0 = ctx.clock;
+    await ctx.orch.tick();
+    const waiting = runOf(ctx, run.slug);
+    expect(waiting.status).toBe("audit_incomplete");
+    expect(waiting.nextAuditAt).toBeUndefined();
+    expect(waiting.lastAudit?.warnings).toEqual(["Item 6 : aucun extrait entre « ... » sur la premiere ligne."]);
+    ctx.clock = t0 + 60 * MINUTE;
+    await ctx.orch.tick();
+    expect(ctx.audits).toHaveLength(1);
+    expect(ctx.deposits).toHaveLength(0);
   });
 
   test("a run saved without an audit hash is re-audited rather than posted", async () => {

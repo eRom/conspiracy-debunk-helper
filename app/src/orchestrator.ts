@@ -797,9 +797,14 @@ export class Orchestrator {
         }));
       } else {
         const attempts = run.auditAttempts + 1;
-        if (attempts > this.auditRetries) {
+        // Rejouer ne sert que si la page n'a pas pu être lue ; un item sans citation donnerait le même avertissement à chaque rejeu.
+        const retryable = result.quoteCheckRetryable === true;
+        if (!retryable || attempts > this.auditRetries) {
+          const note = retryable
+            ? "contrôle des citations sauté après " + this.auditRetries + " rejeux"
+            : "contrôle des citations incomplet, rien à rejouer";
           await this.mutate(slug, ["auditing"], (r) => ({
-            ...setStatus(r, "audit_incomplete", "contrôle des citations sauté après " + this.auditRetries + " rejeux", now),
+            ...setStatus(r, "audit_incomplete", note, now),
             lastAudit: result,
             verificationHash: auditedHash ?? undefined,
             auditAttempts: attempts,

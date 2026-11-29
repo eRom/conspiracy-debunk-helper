@@ -32,6 +32,16 @@ describe("parseAuditOutput", () => {
     const out =
       HEAD + "[AVERTISSEMENT] Impossible de recuperer https://x (timeout\nsur deux lignes) ; verification verbatim ignoree.\nOK : conformite validee.\n";
     expect(parseAuditOutput(0, out).quoteCheckSkipped).toBe(true);
+    expect(parseAuditOutput(0, out).quoteCheckRetryable).toBe(true);
+  });
+
+  test("only an unreadable page makes the skipped check worth replaying", () => {
+    const noQuote = parseAuditOutput(0, HEAD + "[AVERTISSEMENT] Item 6 : aucun extrait entre « ... » sur la premiere ligne.\nOK : conformite validee.\n");
+    expect(noQuote.quoteCheckSkipped).toBe(true);
+    expect(noQuote.quoteCheckRetryable).toBe(false);
+    const noUrl = parseAuditOutput(0, HEAD + "[AVERTISSEMENT] Adresse de l'article absente dans MISSION.md ; verification verbatim ignoree.\nOK : conformite validee.\n");
+    expect(noUrl.quoteCheckSkipped).toBe(true);
+    expect(noUrl.quoteCheckRetryable).toBe(false);
   });
 });
 

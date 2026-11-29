@@ -6,10 +6,14 @@ export type AuditResult = {
   errors: string[];
   warnings: string[];
   quoteCheckSkipped: boolean;
+  // Contrôle sauté parce que la page de l'article n'a pas pu être lue : un nouvel audit peut le faire (absent des runs enregistrés avant le 29/11).
+  quoteCheckRetryable?: boolean;
 };
 
 // Avertissements de audit_verification.py (l. 193, 198, 261) qui signalent un contrôle des citations non fait.
 const QUOTE_CHECK_SKIPPED = /verification verbatim ignoree|aucun extrait entre «/;
+// Seul l'échec de lecture de la page (l. 198) est passager ; un item sans citation ou une adresse absente de MISSION.md ne changent pas d'un audit à l'autre.
+const QUOTE_CHECK_RETRYABLE = /Impossible de recuperer [\s\S]*?verification verbatim ignoree/;
 
 /** Lit la sortie du script d'audit (lignes [AVERTISSEMENT] et [ERREUR], l. 293-306 du script). */
 export function parseAuditOutput(exitCode: number, output: string): AuditResult {
@@ -20,7 +24,14 @@ export function parseAuditOutput(exitCode: number, output: string): AuditResult 
     else if (line.startsWith("[ERREUR] ")) errors.push(line.slice("[ERREUR] ".length));
   }
   // Sur la sortie brute entière : le message de la l. 198 embarque l'exception, qui peut contenir un retour à la ligne.
-  return { exitCode, output, errors, warnings, quoteCheckSkipped: QUOTE_CHECK_SKIPPED.test(output) };
+  return {
+    exitCode,
+    output,
+    errors,
+    warnings,
+    quoteCheckSkipped: QUOTE_CHECK_SKIPPED.test(output),
+    quoteCheckRetryable: QUOTE_CHECK_RETRYABLE.test(output),
+  };
 }
 
 /** Rejoue le script d'audit du skill sur articles/<slug>, cwd = racine du projet. */

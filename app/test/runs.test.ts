@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readdir } from "node:fs/promises";
+import { mkdtemp, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadRuns, saveRun, setStatus, type RunRecord } from "../src/runs.ts";
@@ -43,6 +43,20 @@ describe("runs", () => {
   test("loadRuns on a missing directory returns an empty list", async () => {
     const dir = await mkdtemp(join(tmpdir(), "runs-"));
     expect(await loadRuns(join(dir, "absent"))).toEqual([]);
+  });
+
+  test("loadRuns skips a corrupt or malformed file, reports it, and keeps going", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "runs-"));
+    await saveRun(dir, makeRun("alpha"));
+    await writeFile(join(dir, "broken.json"), "{pas du json");
+    await writeFile(join(dir, "empty.json"), "");
+    await writeFile(join(dir, "scalar.json"), "42");
+    await writeFile(join(dir, "no-slug.json"), JSON.stringify({ status: "running" }));
+    await saveRun(dir, makeRun("beta"));
+    const skipped: string[] = [];
+    const loaded = await loadRuns(dir, (file) => skipped.push(file));
+    expect(loaded.map((r) => r.slug).sort()).toEqual(["alpha", "beta"]);
+    expect(skipped.sort()).toEqual(["broken.json", "empty.json", "no-slug.json", "scalar.json"]);
   });
 
   test("setStatus appends history", () => {

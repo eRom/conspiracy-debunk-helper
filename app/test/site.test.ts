@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { CONFIG } from "../src/config";
 import {
   PromptTemplateNotFound,
   drawText,
@@ -168,5 +169,55 @@ describe("fetchPromptTemplate", () => {
   test("page without participer.js link throws", async () => {
     const f = fakeFetch(() => ({ body: "<html></html>" }));
     await expect(fetchPromptTemplate(f.impl)).rejects.toThrow(PromptTemplateNotFound);
+  });
+});
+
+describe("site fetch timeout (D6)", () => {
+  /** Faux fetch qui ne répond jamais et ne se réveille que sur l'abandon du signal. */
+  function hangingFetch() {
+    const signals: Array<AbortSignal | undefined> = [];
+    const impl = ((_input: unknown, init?: RequestInit) => {
+      signals.push(init?.signal ?? undefined);
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
+      });
+    }) as unknown as typeof fetch;
+    return { impl, signals };
+  }
+
+  test("every site request carries an abort signal that ends a hanging fetch", async () => {
+    const calls: Array<(f: typeof fetch) => Promise<unknown>> = [
+      (f) => drawText([], f, Date.now, 30),
+      (f) => fetchSiteState(f, 30),
+      (f) => fetchPublished(f, 30),
+      (f) => fetchPromptTemplate(f, 30),
+    ];
+    for (const call of calls) {
+      const { impl, signals } = hangingFetch();
+      const started = Date.now();
+      await expect(call(impl)).rejects.toBeDefined();
+      expect(Date.now() - started).toBeLessThan(2000);
+      expect(signals[0]).toBeInstanceOf(AbortSignal);
+    }
+  });
+
+  test("the second request of the prompt template is also bounded", async () => {
+    const signals: Array<AbortSignal | undefined> = [];
+    const impl = ((input: unknown, init?: RequestInit) => {
+      signals.push(init?.signal ?? undefined);
+      if (String(input).endsWith("/participer/")) return Promise.resolve(new Response('<script src="/participer.js?v=7"></script>'));
+      return new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)));
+    }) as unknown as typeof fetch;
+    await expect(fetchPromptTemplate(impl, 30)).rejects.toBeDefined();
+    expect(signals).toHaveLength(2);
+    expect(signals.every((signal) => signal instanceof AbortSignal)).toBe(true);
+  });
+
+  test("the default timeout is 10 s", async () => {
+    const { impl, signals } = hangingFetch();
+    void fetchSiteState(impl).catch(() => {});
+    expect(signals[0]).toBeInstanceOf(AbortSignal);
+    expect(signals[0]!.aborted).toBe(false);
+    expect(CONFIG.siteTimeoutMs).toBe(10_000);
   });
 });

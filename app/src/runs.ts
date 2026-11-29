@@ -40,6 +40,8 @@ export type RunRecord = {
   auditAttempts: number;
   nextAuditAt?: number;
   lastAudit?: AuditResult;
+  // SHA-256 du VERIFICATION.md au moment du dernier audit : le dépôt ne part que si le texte est resté identique.
+  verificationHash?: string;
   depositAttempts: number;
   depositInFlight?: boolean;
   depotId?: string;
@@ -47,8 +49,14 @@ export type RunRecord = {
   history: Array<{ at: number; status: RunStatus; note?: string }>;
 };
 
-/** Lit tous les <slug>.json du dossier ; un dossier absent donne une liste vide. */
-export async function loadRuns(dir: string): Promise<RunRecord[]> {
+/**
+ * Lit tous les <slug>.json du dossier ; un dossier absent donne une liste vide.
+ * Un fichier illisible ou sans slug est écarté (signalé à `onSkip`) : il ne doit pas empêcher le démarrage.
+ */
+export async function loadRuns(
+  dir: string,
+  onSkip: (file: string, reason: string) => void = (file, reason) => console.error("run file skipped: " + file + " (" + reason + ")"),
+): Promise<RunRecord[]> {
   let names: string[];
   try {
     names = await readdir(dir);
@@ -58,7 +66,16 @@ export async function loadRuns(dir: string): Promise<RunRecord[]> {
   }
   const runs: RunRecord[] = [];
   for (const name of names.filter((n) => n.endsWith(".json"))) {
-    runs.push((await Bun.file(join(dir, name)).json()) as RunRecord);
+    try {
+      const value = (await Bun.file(join(dir, name)).json()) as unknown;
+      if (!value || typeof value !== "object" || typeof (value as { slug?: unknown }).slug !== "string") {
+        onSkip(name, "not a run record");
+        continue;
+      }
+      runs.push(value as RunRecord);
+    } catch (err) {
+      onSkip(name, err instanceof Error ? err.message : String(err));
+    }
   }
   return runs;
 }

@@ -26,6 +26,8 @@ export const CONFIG = Object.freeze({
   auditRetryDelayMs: 600_000,
   publishedRefreshMs: 600_000,
   tickMs: 5_000,
+  // Délai maximal d'une requête vers le site : le démarrage et le tirage ne doivent jamais rester suspendus.
+  siteTimeoutMs: 10_000,
   // Quand true, la main est demandée à Romain avant tout POST, même avec un jeton Turnstile présent.
   forceHandoff: false,
 });

@@ -22,8 +22,8 @@ export class PromptTemplateNotFound extends Error {
   }
 }
 
-async function getJson(path: string, fetchImpl: typeof fetch): Promise<unknown> {
-  const res = await fetchImpl(CONFIG.siteBase + path);
+async function getJson(path: string, fetchImpl: typeof fetch, timeoutMs: number): Promise<unknown> {
+  const res = await fetchImpl(CONFIG.siteBase + path, { signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) throw new Error(`GET ${path} a répondu ${res.status}`);
   return res.json();
 }
@@ -33,8 +33,9 @@ export async function drawText(
   exclude: string[],
   fetchImpl: typeof fetch = fetch,
   now: () => number = Date.now,
+  timeoutMs: number = CONFIG.siteTimeoutMs,
 ): Promise<DrawnText | { finished: true }> {
-  const raw = (await getJson("/api/tirage?sauf=" + encodeURIComponent(exclude.join(",")), fetchImpl)) as any;
+  const raw = (await getJson("/api/tirage?sauf=" + encodeURIComponent(exclude.join(",")), fetchImpl, timeoutMs)) as any;
   if (raw.fini) return { finished: true };
   const t = raw.texte;
   return {
@@ -53,13 +54,17 @@ export async function drawText(
 
 export async function fetchSiteState(
   fetchImpl: typeof fetch = fetch,
+  timeoutMs: number = CONFIG.siteTimeoutMs,
 ): Promise<{ total: number; deposes: number; restants: number }> {
-  const raw = (await getJson("/api/etat", fetchImpl)) as any;
+  const raw = (await getJson("/api/etat", fetchImpl, timeoutMs)) as any;
   return { total: raw.total, deposes: raw.deposes, restants: raw.restants };
 }
 
-export async function fetchPublished(fetchImpl: typeof fetch = fetch): Promise<PublishedItem[]> {
-  return (await getJson("/api/publies", fetchImpl)) as PublishedItem[];
+export async function fetchPublished(
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs: number = CONFIG.siteTimeoutMs,
+): Promise<PublishedItem[]> {
+  return (await getJson("/api/publies", fetchImpl, timeoutMs)) as PublishedItem[];
 }
 
 // Les trois seuls motifs que le modèle du site peut contenir.
@@ -103,12 +108,15 @@ export function renderMission(
 }
 
 /** Lit /participer/, suit participer.js?v=<n>, télécharge le script et en extrait le modèle. */
-export async function fetchPromptTemplate(fetchImpl: typeof fetch = fetch): Promise<string> {
-  const page = await fetchImpl(CONFIG.siteBase + "/participer/");
+export async function fetchPromptTemplate(
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs: number = CONFIG.siteTimeoutMs,
+): Promise<string> {
+  const page = await fetchImpl(CONFIG.siteBase + "/participer/", { signal: AbortSignal.timeout(timeoutMs) });
   if (!page.ok) throw new Error(`GET /participer/ a répondu ${page.status}`);
   const version = /participer\.js\?v=(\d+)/.exec(await page.text());
   if (!version) throw new PromptTemplateNotFound("lien participer.js?v=<n> introuvable dans /participer/");
-  const script = await fetchImpl(`${CONFIG.siteBase}/participer.js?v=${version[1]}`);
+  const script = await fetchImpl(`${CONFIG.siteBase}/participer.js?v=${version[1]}`, { signal: AbortSignal.timeout(timeoutMs) });
   if (!script.ok) throw new Error(`GET participer.js a répondu ${script.status}`);
   return extractPromptTemplate(await script.text());
 }

@@ -9,16 +9,16 @@ export type AgentPreset = {
   effort: string;
 };
 
-/** Consigne envoyée à l'agent ; avec `auditOutput`, il reprend un dossier dont l'audit a échoué. */
-export function buildPrompt(slug: string, auditOutput?: string): string {
+const RESUME_CONFIRMATION = " NOTES.md et VERIFICATION.md existent déjà : je confirme que tu peux les reprendre et les corriger.";
+
+/**
+ * Consigne envoyée à l'agent. Dès que des livrables existent (`resuming`) ou qu'un audit a échoué,
+ * la confirmation évite que la skill (étape 1.3) la demande à un agent sans terminal. `auditOutput` la complète.
+ */
+export function buildPrompt(slug: string, auditOutput?: string, resuming = false): string {
   const base = `Utilise la skill conspiracy-debunk pour vérifier le dossier articles/${slug}/.`;
-  if (auditOutput === undefined) return base;
-  return (
-    base +
-    " NOTES.md et VERIFICATION.md existent déjà : je confirme que tu peux les reprendre et les corriger." +
-    " Le dernier audit a échoué avec : " +
-    auditOutput
-  );
+  if (auditOutput === undefined) return resuming ? base + RESUME_CONFIRMATION : base;
+  return base + RESUME_CONFIRMATION + " Le dernier audit a échoué avec : " + auditOutput;
 }
 
 /** Ligne de commande complète (binaire absolu en tête). Le prompt reste le dernier argument pour agy. */

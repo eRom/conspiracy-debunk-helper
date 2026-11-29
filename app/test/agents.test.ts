@@ -32,6 +32,13 @@ describe("buildPrompt", () => {
     );
   });
 
+  test("prompt resuming existing deliverables carries the confirmation, without audit output", () => {
+    expect(buildPrompt("mon-slug", undefined, true)).toBe(
+      "Utilise la skill conspiracy-debunk pour vérifier le dossier articles/mon-slug/." +
+        " NOTES.md et VERIFICATION.md existent déjà : je confirme que tu peux les reprendre et les corriger.",
+    );
+  });
+
   test("prompt with audit output", () => {
     expect(buildPrompt("mon-slug", "KO: citation absente")).toBe(
       "Utilise la skill conspiracy-debunk pour vérifier le dossier articles/mon-slug/." +

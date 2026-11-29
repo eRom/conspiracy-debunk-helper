@@ -1208,6 +1208,28 @@ describe("final wave: deposit outcomes (M2, M3)", () => {
   });
 });
 
+describe("depot id normalisation", () => {
+  test("a numeric depot id is stored as a string and written to DEPOT.md", async () => {
+    const ctx = await setup();
+    ctx.depositOutcome = () => ({ status: "deposited", depotId: 12345678 as unknown as string });
+    const run = await launchText(ctx, "T1", "Premier texte à vérifier");
+    await finishAgent(ctx, run);
+    await ctx.orch.tick();
+    await ctx.orch.whenIdle();
+    await ctx.orch.tick();
+    await ctx.orch.whenIdle();
+    expect(runOf(ctx, run.slug).status).toBe("deposited");
+    expect(runOf(ctx, run.slug).depotId).toBe("12345678");
+    expect((await storedRun(ctx, run.slug)).depotId).toBe("12345678");
+    const row = (await depotText(ctx)).split("\n").find((l) => l.includes(run.slug)) as string;
+    expect(row).toContain("| 12345678 |");
+    // un tick et un instantané ultérieurs ne lèvent pas
+    await ctx.orch.refreshPublished();
+    await ctx.orch.tick();
+    expect(ctx.orch.snapshot().mine.deposited).toBeGreaterThan(0);
+  });
+});
+
 describe("final wave: journal (I4)", () => {
   test("the orchestrator logs draw, launch, audit, deposit, stop and relaunch without the jeton", async () => {
     const ctx = await setup();

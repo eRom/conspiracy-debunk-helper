@@ -562,6 +562,8 @@ export class Orchestrator {
       // depositRun absorbe les erreurs de Phi lui-même : une exception ici survient avant tout envoi.
       outcome = { status: "deposit_error", message: errorMessage(e) };
     }
+    // Un faux ou un appelant peut rendre le numéro sous forme de nombre : on le ramène à une chaîne avant toute vérification.
+    if (outcome.depotId != null) outcome = { ...outcome, depotId: String(outcome.depotId) };
     if (outcome.status === "deposited" && !(outcome.depotId && DEPOT_ID_PATTERN.test(outcome.depotId))) {
       outcome = { ...outcome, status: "needs_check", depotId: undefined, message: "réponse 200 sans numéro de dépôt exploitable" };
     }

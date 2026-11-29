@@ -2,7 +2,7 @@ import { readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 /**
- * Ligne du tableau DEPOT.md. `folder` est donne sans les backticks
+ * Ligne du tableau DEPOT.md. `folder` est donné sans les backticks
  * (ex. `articles/x/`), `date` au format JJ-MM-AAAA.
  */
 export type DepotRow = {
@@ -21,12 +21,15 @@ export class DepotRowNotFound extends Error {
   }
 }
 
+/** Numéro de dépôt exploitable : alphanumérique, 4 à 64 caractères (jamais de `|` qui corromprait le tableau). */
+export const DEPOT_ID_PATTERN = /^[A-Za-z0-9]{4,64}$/;
+
 const COLUMN_COUNT = 5;
 const DEPOT_ID_COLUMN = 3;
 
 type Line = { text: string; start: number };
 
-/** Decoupe le texte en lignes en gardant la position de depart de chacune. */
+/** Découpe le texte en lignes en gardant la position de départ de chacune. */
 function splitLines(md: string): Line[] {
   const lines: Line[] = [];
   let start = 0;
@@ -42,7 +45,7 @@ function splitLines(md: string): Line[] {
   return lines;
 }
 
-/** Bornes (relatives a la ligne) des cellules : entre deux `|` non echappes. */
+/** Bornes (relatives à la ligne) des cellules : entre deux `|` non échappés. */
 function cellSpans(line: string): { start: number; end: number }[] {
   const pipes: number[] = [];
   for (let i = 0; i < line.length; i++) {
@@ -63,11 +66,11 @@ const unescapeCell = (raw: string) => raw.trim().replace(/\\\|/g, "|");
 const escapeCell = (value: string) => value.replace(/\r?\n/g, " ").replace(/\|/g, "\\|");
 const stripBackticks = (value: string) => value.replace(/^`+|`+$/g, "");
 
-/** Lignes de donnees du tableau (hors en-tete et separateur), avec leurs cellules. */
+/** Lignes de données du tableau (hors en-tête et séparateur), avec leurs cellules. */
 function dataLines(md: string): { line: Line; spans: { start: number; end: number }[] }[] {
   const tableLines = splitLines(md).filter((l) => isTableLine(l.text));
   return tableLines
-    .slice(1) // en-tete
+    .slice(1) // en-tête
     .filter((l) => !isSeparatorLine(l.text))
     .map((line) => ({ line, spans: cellSpans(line.text) }))
     .filter(({ spans }) => spans.length >= COLUMN_COUNT);
@@ -87,7 +90,7 @@ export function parseDepot(md: string): DepotRow[] {
   });
 }
 
-/** Ajoute une ligne apres la derniere ligne du tableau ; le reste du texte est inchange. */
+/** Ajoute une ligne après la dernière ligne du tableau ; le reste du texte est inchangé. */
 export function appendDepotRow(md: string, row: DepotRow): string {
   const tableLines = splitLines(md).filter((l) => isTableLine(l.text));
   const last = tableLines[tableLines.length - 1];
@@ -126,8 +129,8 @@ export function readDepot(root: string): Promise<string> {
 }
 
 /**
- * Relit DEPOT.md, applique `mutate`, puis ecrit dans un fichier temporaire du meme
- * dossier avant de le renommer : le fichier n'est jamais vu a moitie ecrit.
+ * Relit DEPOT.md, applique `mutate`, puis écrit dans un fichier temporaire du même
+ * dossier avant de le renommer : le fichier n'est jamais vu à moitié écrit.
  */
 export async function updateDepot(root: string, mutate: (md: string) => string): Promise<void> {
   const target = depotPath(root);

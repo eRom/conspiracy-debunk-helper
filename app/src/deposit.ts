@@ -1,6 +1,7 @@
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { CONFIG } from "./config.ts";
+import { DEPOT_ID_PATTERN } from "./depot.ts";
 import { runPhiScript } from "./phi.ts";
 import type { RunRecord, RunStatus } from "./runs.ts";
 
@@ -25,6 +26,8 @@ export type DepositOutcome = {
   message?: string;
   retryAfterS?: number;
   stopQueue?: boolean;
+  // Statut HTTP de la réponse du site, pour le journal.
+  httpStatus?: number;
 };
 
 // Dossier dédié aux payloads (jamais sous runsDir : loadRuns y lit tous les *.json).
@@ -35,6 +38,7 @@ const HANDOFF_TIMEOUT_S = 1800;
 const TOKEN_REREAD_S = 5;
 const MAX_QUEUED_ATTEMPTS = 5;
 const MAX_RAW_BODY_CHARS = 500;
+const MIN_SECRET_LENGTH = 8;
 const HANDOFF_MESSAGE = "Turnstile demande une vérification : valide-la puis clique « Hand back »";
 
 // Valeur du champ rempli par le widget Turnstile ; sa longueur est truthy dès qu'un jeton existe.
@@ -166,8 +170,17 @@ export function mapDepositResponse(
   body: any,
   opts: { replayed: boolean; secondsSinceDraw: number; delaiMinS: number; attempts: number },
 ): DepositOutcome {
+  // Après le marqueur « posting », une réponse illisible ou en 5xx ne dit pas si le dépôt a eu lieu.
+  if (!Number.isInteger(httpStatus) || httpStatus < 100 || httpStatus >= 500) {
+    return { status: "needs_check", message: "réponse ambiguë après l'envoi : " + siteError(httpStatus, body) };
+  }
   if (httpStatus === 200) {
-    return { status: "deposited", depotId: body?.id_depot };
+    const raw = body?.id_depot;
+    const depotId = typeof raw === "string" || typeof raw === "number" ? String(raw) : "";
+    if (!DEPOT_ID_PATTERN.test(depotId)) {
+      return { status: "needs_check", message: "réponse 200 sans numéro de dépôt exploitable" };
+    }
+    return { status: "deposited", depotId };
   }
   if (httpStatus === 202) {
     return { status: "deposit_unclear", message: body?.message ?? siteError(httpStatus, body) };
@@ -202,7 +215,23 @@ export type DepositSettings = {
   runPhi?: typeof runPhiScript;
   // Dossier du fichier payload (DEFAULT_PAYLOAD_DIR par défaut) ; surchargé par les tests.
   payloadDir?: string;
+  // Dossier des journaux de round (CONFIG.logsDir par défaut) ; surchargé par les tests.
+  logsDir?: string;
 };
+
+/** Ajoute une section horodatée au journal du dépôt ; une écriture qui échoue ne change jamais le résultat. */
+async function appendRoundLog(logPath: string, title: string, body: string, secrets: string[]): Promise<void> {
+  let text = body;
+  // Ni le jeton ni le contenu de la vérification ne doivent atterrir dans un journal.
+  // Les valeurs courtes sont ignorées : les masquer détruirait le journal sans rien protéger.
+  for (const secret of secrets) if (secret.length >= MIN_SECRET_LENGTH) text = text.split(secret).join("[masqué]");
+  try {
+    await mkdir(join(logPath, ".."), { recursive: true });
+    await appendFile(logPath, `${new Date().toISOString()} ${title}\n${text}${text.endsWith("\n") ? "" : "\n"}\n`);
+  } catch (err) {
+    console.error("deposit log not written: " + (err instanceof Error ? err.message : String(err)));
+  }
+}
 
 /**
  * Dépose la vérification d'un run via Phi. Le round « complete » part dans un finally :
@@ -223,6 +252,9 @@ export async function depositRun(
   const payloadDir = settings.payloadDir ?? DEFAULT_PAYLOAD_DIR;
   const spaceName = `debunk-desk-depot-${run.slug}`;
   const payloadPath = join(payloadDir, `${run.slug}.json`);
+  const logsDir = settings.logsDir ?? CONFIG.logsDir;
+  const logPath = join(logsDir, `deposit-${run.slug}-${new Date().toISOString().replace(/[:.]/g, "-")}.log`);
+  const secrets = [run.jeton, verification];
 
   const payload: DepositPayload = {
     texte_id: run.textId,
@@ -242,20 +274,27 @@ export async function depositRun(
 
   let output: RunnerOutput;
   try {
-    const { stdout } = await runPhi(buildDepositScript(spaceName, payloadPath, turnstileTimeoutS, forceHandoff), {
+    const { exitCode, stdout } = await runPhi(buildDepositScript(spaceName, payloadPath, turnstileTimeoutS, forceHandoff), {
       timeoutMs: (turnstileTimeoutS + HANDOFF_TIMEOUT_S + 120) * 1000,
       onLine: (line) => {
         if (parseJsonLine(line)?.kind === "handoff") opts.onHandoff?.();
       },
     });
+    await appendRoundLog(logPath, `deposit round slug=${run.slug} exit=${exitCode}`, stdout, secrets);
     output = parseRunnerOutput(stdout);
   } catch (err) {
-    output = { kind: "error", message: err instanceof Error ? err.message : String(err), afterPosting: false };
+    const message = err instanceof Error ? err.message : String(err);
+    await appendRoundLog(logPath, `deposit round slug=${run.slug} threw`, message, secrets);
+    output = { kind: "error", message, afterPosting: false };
   } finally {
     try {
-      await runPhi(buildCompleteScript(spaceName), { timeoutMs: 60_000 });
-    } catch {
-      // le Space expirera de lui-même : la fermeture est un nettoyage, jamais un résultat
+      const { exitCode, stdout } = await runPhi(buildCompleteScript(spaceName), { timeoutMs: 60_000 });
+      await appendRoundLog(logPath, `complete round slug=${run.slug} exit=${exitCode}`, stdout, secrets);
+    } catch (err) {
+      // Le Space expirera de lui-même : la fermeture est un nettoyage, jamais un résultat, mais l'échec se lit dans le journal.
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`complete round failed for ${run.slug}: ${message}`);
+      await appendRoundLog(logPath, `complete round FAILED slug=${run.slug}`, message, secrets);
     }
     // Le payload ne survit jamais au round, quoi qu'il se soit passé.
     await rm(payloadPath, { force: true }).catch(() => {});
@@ -263,12 +302,15 @@ export async function depositRun(
 
   switch (output.kind) {
     case "response":
-      return mapDepositResponse(output.status, output.body, {
-        replayed: opts.replayed,
-        secondsSinceDraw: Math.floor((Date.now() - run.drawnAt) / 1000),
-        delaiMinS: run.delaiMinS,
-        attempts: run.depositAttempts,
-      });
+      return {
+        ...mapDepositResponse(output.status, output.body, {
+          replayed: opts.replayed,
+          secondsSinceDraw: Math.floor((Date.now() - run.drawnAt) / 1000),
+          delaiMinS: run.delaiMinS,
+          attempts: run.depositAttempts,
+        }),
+        httpStatus: output.status,
+      };
     case "handoff_timeout":
       return { status: "awaiting_human", message: "main non rendue" };
     case "gone":

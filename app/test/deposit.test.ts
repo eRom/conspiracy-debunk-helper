@@ -116,6 +116,29 @@ const SCRIPT = (timeoutS = 30, force = false) =>
 describe("mapDepositResponse", () => {
   const base = { replayed: false, secondsSinceDraw: 100, delaiMinS: 300, attempts: 1 };
 
+  test("a numeric depot id is accepted as a string", () => {
+    expect(mapDepositResponse(200, { id_depot: 12345678 }, base)).toEqual({ status: "deposited", depotId: "12345678" });
+  });
+
+  test("a malformed or missing depot id is needs_check, never deposited (M3)", () => {
+    for (const id_depot of ["ab|cd", "abc", "a".repeat(65), "d43c 2a89", "", null, undefined, { x: 1 }, true, "../etc"]) {
+      const outcome = mapDepositResponse(200, { id_depot }, base);
+      expect(outcome.status).toBe("needs_check");
+      expect(outcome.depotId).toBeUndefined();
+    }
+    expect(mapDepositResponse(200, undefined, base).status).toBe("needs_check");
+  });
+
+  test("an ambiguous answer after the POST (5xx, NaN, non-integer) is needs_check (M2)", () => {
+    for (const status of [500, 502, 503, 504, 599, Number.NaN, 0, 200.5]) {
+      expect(mapDepositResponse(status, { raw: "<html>" }, base).status).toBe("needs_check");
+    }
+    // un refus net du site reste une erreur de dépôt
+    for (const status of [400, 404, 413, 422]) {
+      expect(mapDepositResponse(status, { erreur: "non" }, base).status).toBe("deposit_error");
+    }
+  });
+
   test("200 is deposited with the depot id", () => {
     expect(mapDepositResponse(200, { id_depot: "d43c2a89" }, base)).toMatchObject({
       status: "deposited",
@@ -176,7 +199,7 @@ describe("mapDepositResponse", () => {
       message: "e : a ; b",
     });
     expect(mapDepositResponse(400, { erreur: "e" }, base).message).toBe("e");
-    expect(mapDepositResponse(502, { raw: "<html>bad gateway</html>" }, base)).toMatchObject({
+    expect(mapDepositResponse(422, { raw: "<html>unprocessable</html>" }, base)).toMatchObject({
       status: "deposit_error",
     });
   });
@@ -385,7 +408,8 @@ describe("depositRun", () => {
       for (const line of stdout.split("\n")) o.onLine?.(line);
       return { exitCode: 0, stdout };
     };
-    return { dir, scripts, timeouts, seen, runPhi, settings: { payloadDir: dir, runPhi, turnstileTimeoutS: 30, forceHandoff: false, dryDeposit: false } };
+    const logsDir = await mkdtemp(join(tmpdir(), "deposit-logs-"));
+    return { dir, logsDir, scripts, timeouts, seen, runPhi, settings: { payloadDir: dir, logsDir, runPhi, turnstileTimeoutS: 30, forceHandoff: false, dryDeposit: false } };
   }
 
   test("dry deposit never runs Phi", async () => {
@@ -480,6 +504,84 @@ describe("depositRun", () => {
     expect(outcome.status).toBe("deposit_error");
     expect(outcome.message).toBeTruthy();
     expect(f.scripts).toHaveLength(0);
+  });
+
+  test("DESK_DRY_DEPOSIT=1 in the environment is a dry run without any setting", async () => {
+    const f = await withFakePhi([]);
+    const { dryDeposit: _dry, ...settings } = f.settings;
+    const previous = process.env.DESK_DRY_DEPOSIT;
+    process.env.DESK_DRY_DEPOSIT = "1";
+    try {
+      const outcome = await depositRun(makeRun(), "texte", { replayed: false }, settings);
+      expect(outcome).toEqual({ status: "deposit_error", message: "dry run" });
+      expect(f.scripts).toHaveLength(0);
+    } finally {
+      if (previous === undefined) delete process.env.DESK_DRY_DEPOSIT;
+      else process.env.DESK_DRY_DEPOSIT = previous;
+    }
+  });
+
+  test("without the variable and without the setting, the deposit round runs", async () => {
+    const f = await withFakePhi(['{"kind":"response","status":200,"body":{"id_depot":"d43c2a89"}}', ""]);
+    const { dryDeposit: _dry, ...settings } = f.settings;
+    const previous = process.env.DESK_DRY_DEPOSIT;
+    delete process.env.DESK_DRY_DEPOSIT;
+    try {
+      const outcome = await depositRun(makeRun(), "texte", { replayed: false }, settings);
+      expect(outcome.status).toBe("deposited");
+      expect(f.scripts).toHaveLength(2);
+    } finally {
+      if (previous !== undefined) process.env.DESK_DRY_DEPOSIT = previous;
+    }
+  });
+
+  test("the outcome carries the HTTP status of the site answer", async () => {
+    const f = await withFakePhi(['{"kind":"response","status":425,"body":{"erreur":"trop tôt"}}', ""]);
+    const outcome = await depositRun(makeRun(), "v", { replayed: false }, f.settings);
+    expect(outcome).toMatchObject({ status: "deposit_queued", httpStatus: 425 });
+  });
+
+  test("each round's full stdout is journaled per slug and timestamp, without jeton or payload (I4)", async () => {
+    const f = await withFakePhi([
+      '{"kind":"handoff"}\nbruit du runner\n{"kind":"posting"}\n{"kind":"response","status":200,"body":{"id_depot":"d43c2a89"}}\njeton-abc et ' + NASTY,
+      "complete: fermé",
+    ]);
+    await depositRun(makeRun(), NASTY, { replayed: false }, f.settings);
+    const files = await readdir(f.logsDir);
+    expect(files).toHaveLength(1);
+    expect(files[0]).toMatch(/^deposit-un-article-\d{4}-\d{2}-\d{2}T[\d-]+Z\.log$/);
+    const text = await readFile(join(f.logsDir, files[0]!), "utf8");
+    expect(text).toContain("bruit du runner");
+    expect(text).toContain('"id_depot":"d43c2a89"');
+    expect(text).toContain("complete: fermé");
+    expect(text).toMatch(/\d{4}-\d{2}-\d{2}T[\d:.]+Z deposit round/);
+    expect(text).toMatch(/\d{4}-\d{2}-\d{2}T[\d:.]+Z complete round/);
+    expect(text).not.toContain("jeton-abc");
+    expect(text).not.toContain("process.env.HOME");
+  });
+
+  test("a deposit round that throws is journaled, and so is a failed complete round (M6)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "deposit-test-"));
+    const logsDir = await mkdtemp(join(tmpdir(), "deposit-logs-"));
+    let round = 0;
+    const runPhi = async () => {
+      if (round++ === 0) return { exitCode: 0, stdout: '{"kind":"response","status":200,"body":{"id_depot":"d43c2a89"}}' };
+      throw new Error("runner introuvable");
+    };
+    const outcome = await depositRun(makeRun(), "v", { replayed: false }, { payloadDir: dir, logsDir, runPhi, dryDeposit: false });
+    expect(outcome.status).toBe("deposited"); // la fermeture reste un nettoyage, jamais un résultat
+    const [name] = await readdir(logsDir);
+    const text = await readFile(join(logsDir, name!), "utf8");
+    expect(text).toContain("complete round FAILED");
+    expect(text).toContain("runner introuvable");
+  });
+
+  test("a journal that cannot be written never changes the outcome", async () => {
+    const f = await withFakePhi(['{"kind":"response","status":200,"body":{"id_depot":"d43c2a89"}}', ""]);
+    const blocker = join(f.dir, "not-a-dir");
+    await writeFile(blocker, "x");
+    const outcome = await depositRun(makeRun(), "v", { replayed: false }, { ...f.settings, logsDir: join(blocker, "sub") });
+    expect(outcome.status).toBe("deposited");
   });
 
   test("maps the site response with replayed and attempts", async () => {

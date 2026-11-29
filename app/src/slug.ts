@@ -1,10 +1,10 @@
 /**
  * Transforme un titre d'article en nom de dossier : sans accents, minuscules,
- * tirets entre les mots. Un titre sans lettre ni chiffre donne une chaine vide.
+ * tirets entre les mots. Un titre sans lettre ni chiffre donne une chaîne vide.
  */
 export function slugify(title: string): string {
   return title
-    // NFD ne decompose pas les ligatures : on les developpe avant.
+    // NFD ne décompose pas les ligatures : on les développe avant.
     .replace(/œ/g, "oe")
     .replace(/Œ/g, "oe")
     .replace(/æ/g, "ae")

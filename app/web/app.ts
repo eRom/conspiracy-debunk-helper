@@ -82,6 +82,13 @@ function scheduleRender(): void {
   }, 0);
 }
 
+/** Applique un instantané ; si le panneau de suivi s'est fermé faute de ligne, ses lectures en vol sont abandonnées. */
+function applyFreshSnapshot(snapshot: DeskSnapshot): void {
+  const hadPanel = state.panel !== null;
+  applySnapshot(state, snapshot);
+  if (hadPanel && state.panel === null) panelToken++;
+}
+
 async function readError(res: Response): Promise<string> {
   try {
     const body = (await res.json()) as { error?: string };
@@ -231,6 +238,76 @@ depotDialog.addEventListener("close", () => {
   byId("r-follow").querySelector<HTMLElement>('[data-action="depot-id"][data-slug="' + CSS.escape(depotSlug) + '"]')?.focus();
 });
 
+// ---------------------------------------------------------------- abandon d'un article
+
+// Même principe que le dialogue du numéro : statique dans index.html, hors des zones réécrites par render().
+const abandonDialog = byId("abandon-dialog") as HTMLDialogElement;
+const abandonForm = byId("abandon-form") as HTMLFormElement;
+const abandonError = byId("abandon-error");
+const abandonCancel = byId("abandon-cancel") as HTMLButtonElement;
+const abandonConfirm = byId("abandon-confirm") as HTMLButtonElement;
+let abandonSlug = "";
+let abandonBusy = false;
+// Numéro de l'envoi en cours : une réponse tardive n'agit que si le dialogue est resté ouvert pour ce même envoi.
+let abandonSubmission = 0;
+
+function syncAbandonDialog(): void {
+  abandonCancel.disabled = abandonBusy;
+  abandonConfirm.disabled = abandonBusy;
+}
+
+function showAbandonError(message: string | null): void {
+  abandonError.textContent = message ?? "";
+  abandonError.hidden = message === null;
+}
+
+function openAbandonDialog(slug: string, title: string): void {
+  abandonSlug = slug;
+  abandonBusy = false;
+  abandonSubmission++;
+  byId("abandon-article").textContent = title;
+  showAbandonError(null);
+  syncAbandonDialog();
+  abandonDialog.showModal();
+  abandonCancel.focus(); // le geste est irréversible : le focus ne démarre jamais sur « Abandonner »
+}
+
+async function submitAbandon(): Promise<void> {
+  if (abandonBusy) return;
+  abandonBusy = true;
+  const submission = ++abandonSubmission;
+  const slug = abandonSlug;
+  showAbandonError(null);
+  syncAbandonDialog();
+  const { error } = await post("/api/runs/" + encodeURIComponent(slug) + "/abandon");
+  // Si le dialogue a été rouvert entre-temps (autre ligne), l'état partagé n'est plus le nôtre : on n'y touche pas.
+  const current = submission === abandonSubmission;
+  if (current) abandonBusy = false;
+  if (current && abandonDialog.open) {
+    if (error === null) {
+      abandonDialog.close(); // la ligne disparaît par l'instantané en direct
+      return;
+    }
+    showAbandonError(error);
+    syncAbandonDialog();
+    return;
+  }
+  if (error !== null) {
+    state.notice = "Abandon impossible : " + error;
+    render();
+  }
+}
+
+abandonForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void submitAbandon();
+});
+abandonCancel.addEventListener("click", () => abandonDialog.close());
+// Échap pendant l'envoi : le dialogue reste ouvert, le résultat doit rester lisible.
+abandonDialog.addEventListener("cancel", (event) => {
+  if (abandonBusy) event.preventDefault();
+});
+
 // ---------------------------------------------------------------- actions
 
 async function runAction(action: string, button: HTMLElement): Promise<void> {
@@ -274,6 +351,9 @@ async function runAction(action: string, button: HTMLElement): Promise<void> {
     case "depot-id":
       openDepotDialog(slug, title);
       return;
+    case "abandon":
+      openAbandonDialog(slug, title);
+      return;
     case "close-panel":
       state.panel = null;
       panelToken++;
@@ -301,7 +381,7 @@ document.addEventListener("click", (event) => {
 
 document.addEventListener("keydown", (event) => {
   // Échap appartient au dialogue tant qu'il est ouvert : le panneau de suivi reste en place.
-  if (event.key === "Escape" && state.panel && !depotDialog.open) {
+  if (event.key === "Escape" && state.panel && !depotDialog.open && !abandonDialog.open) {
     state.panel = null;
     panelToken++;
     render();
@@ -324,7 +404,7 @@ function connect(): void {
     onMessage: (data) => {
       const event = JSON.parse(data) as DeskEvent;
       if (event.type === "snapshot") {
-        applySnapshot(state, event.snapshot);
+        applyFreshSnapshot(event.snapshot);
       } else if (event.event.kind !== "session") {
         state.live[event.slug] = event.event;
         if (state.panel?.slug === event.slug) refreshProgressSoon();
@@ -338,7 +418,7 @@ async function start(): Promise<void> {
   render();
   try {
     const res = await fetch("/api/snapshot");
-    if (res.ok) applySnapshot(state, (await res.json()) as DeskSnapshot);
+    if (res.ok) applyFreshSnapshot((await res.json()) as DeskSnapshot);
   } catch {
     state.offline = true;
   }

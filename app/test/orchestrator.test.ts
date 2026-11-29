@@ -7,8 +7,9 @@ import { buildAgentCommand, buildPrompt } from "../src/agents.ts";
 import type { AuditResult } from "../src/audit.ts";
 import { AGENT_PRESETS, CONFIG } from "../src/config.ts";
 import type { DepositOutcome } from "../src/deposit.ts";
-import { InvalidInputError, InvalidStateError, LaunchError, Orchestrator, UnknownRunError, type DeskEvent } from "../src/orchestrator.ts";
+import { InvalidInputError, InvalidStateError, LaunchError, Orchestrator, UnknownRunError, type DeskEvent, type DeskRow } from "../src/orchestrator.ts";
 import type { RunStatus } from "../src/runs.ts";
+import { STATUS_VIEW, rowActions } from "../web/format.ts";
 import { appendDepotRow, parseDepot } from "../src/depot.ts";
 import { loadRuns, saveRun, type RunRecord } from "../src/runs.ts";
 
@@ -1805,6 +1806,20 @@ describe("abandon", () => {
       expect(runOf(ctx, run.slug)).toBeDefined();
     });
   }
+
+  test("the buttons the client offers are exactly the statuses the orchestrator accepts", async () => {
+    for (const status of Object.keys(STATUS_VIEW) as RunStatus[]) {
+      const ctx = await setup();
+      const run = await launchText(ctx, "T1", "Premier texte à vérifier");
+      forceStatus(ctx, run.slug, status);
+      const offered = rowActions(ctx.orch.snapshot().rows.find((r) => r.run?.slug === run.slug) as DeskRow).includes("abandon");
+      const accepted = await ctx.orch.abandon(run.slug).then(
+        () => true,
+        (e) => (e instanceof InvalidStateError ? false : Promise.reject(e)),
+      );
+      expect(accepted).toBe(offered);
+    }
+  });
 
   test("unknown runs and rows without a run are not found", async () => {
     const ctx = await setup();

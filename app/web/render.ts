@@ -53,12 +53,15 @@ const ACTION_LABELS: Record<RowAction, string> = {
   "deposit-anyway": "Déposer quand même",
   "retry-deposit": "Relancer le dépôt",
   "depot-id": "Saisir le numéro",
+  abandon: "Abandonner",
   verification: "Voir VERIFICATION.md",
 };
 
 /** Applique un instantané du serveur : il fait foi, donc tout événement en direct plus ancien est abandonné. */
 export function applySnapshot(state: ViewState, snapshot: DeskSnapshot): void {
   state.snapshot = snapshot;
+  // Le panneau suit une ligne : si elle a disparu (article abandonné), il n'a plus rien à montrer.
+  if (state.panel && !snapshot.rows.some((row) => slugOfFolder(row.folder) === state.panel?.slug)) state.panel = null;
   if (!snapshot.agents.some((agent) => agent.id === state.agentId)) state.agentId = snapshot.agents[0]?.id ?? "";
   // Après une reconnexion, un événement en direct périmé masquerait la dernière étape plus récente de l'instantané.
   state.live = {};

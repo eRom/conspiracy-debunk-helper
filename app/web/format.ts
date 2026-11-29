@@ -4,7 +4,7 @@ import type { RunRecord, RunStatus } from "../src/runs.ts";
 import type { ProgressEvent } from "../src/stream.ts";
 
 export type Tone = "green" | "yellow" | "red" | "neutral";
-export type RowAction = "stop" | "relaunch" | "deposit-anyway" | "retry-deposit" | "depot-id" | "verification";
+export type RowAction = "stop" | "relaunch" | "deposit-anyway" | "retry-deposit" | "depot-id" | "abandon" | "verification";
 
 /** Libellé et couleur à sens fixe de chaque état d'un run (vert en cours, jaune en attente, rouge erreur). */
 export const STATUS_VIEW: Record<RunStatus, { label: string; tone: Tone }> = {
@@ -99,6 +99,8 @@ export function rowState(row: DeskRow): { label: string; tone: Tone } {
 }
 
 const NO_VERIFICATION_YET: RunStatus[] = ["running", "agent_failed"];
+// Rien n'a pu atteindre le site depuis ces états : ce sont ceux que le serveur laisse abandonner.
+const ABANDONABLE: RunStatus[] = ["agent_failed", "audit_failed", "audit_incomplete", "deposit_error", "deposit_refused", "conflict"];
 
 /** Actions proposées sur une ligne, selon l'état du run (les mêmes que celles que le serveur accepte). */
 export function rowActions(row: DeskRow): RowAction[] {
@@ -112,6 +114,7 @@ export function rowActions(row: DeskRow): RowAction[] {
   }
   // Dépôt peut-être parti, numéro inconnu : le numéro se saisit à la main.
   if (status === "needs_check" || status === "deposit_unclear") actions.push("depot-id");
+  if (status && ABANDONABLE.includes(status) && slugOfFolder(row.folder)) actions.push("abandon");
   const hasVerification = row.run ? !NO_VERIFICATION_YET.includes(row.run.status) : row.depotStatus === "done";
   if (slugOfFolder(row.folder) && hasVerification) actions.push("verification");
   return actions;

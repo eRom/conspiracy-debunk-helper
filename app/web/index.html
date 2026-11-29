@@ -35,6 +35,20 @@
     </footer>
   </form>
 </dialog>
+<dialog class="dialog" id="abandon-dialog" aria-labelledby="abandon-title">
+  <form class="dialog-form" id="abandon-form" novalidate>
+    <header class="dialog-head">
+      <h2 class="dialog-title" id="abandon-title">Abandonner cet article ?</h2>
+      <p class="dialog-sub" id="abandon-article"></p>
+    </header>
+    <p class="dialog-text">La ligne de DEPOT.md est retirée, le dossier et les journaux partent à la corbeille, et ce texte ne sera plus proposé au tirage.</p>
+    <p class="dialog-error" id="abandon-error" role="alert" hidden></p>
+    <footer class="dialog-actions">
+      <button type="button" class="btn" id="abandon-cancel" autofocus>Annuler</button>
+      <button type="submit" class="btn btn-destructive" id="abandon-confirm">Abandonner</button>
+    </footer>
+  </form>
+</dialog>
 <script type="module" src="./app.ts"></script>
 </body>
 </html>

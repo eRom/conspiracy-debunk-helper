@@ -149,6 +149,15 @@ a:focus-visible {
   color: var(--label-strong);
 }
 
+/* Geste destructif : jamais de bleu, le texte passe au rouge système sur le fond du bouton secondaire. */
+.btn-destructive {
+  color: var(--accent-red);
+}
+
+.btn-destructive:hover:not(:disabled) {
+  color: var(--accent-red);
+}
+
 .btn-pill {
   background-color: var(--fill-tab-active);
   color: var(--label-1);
@@ -644,6 +653,12 @@ a:focus-visible {
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
+}
+
+.dialog-text {
+  margin: 0;
+  font-size: var(--text-small);
+  color: var(--label-1);
 }
 
 .dialog-help,

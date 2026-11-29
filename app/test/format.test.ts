@@ -119,14 +119,23 @@ describe("states", () => {
 describe("row actions", () => {
   test("offers the right actions per state and none on a terminal state", () => {
     expect(rowActions(row({ run: run("running") }))).toEqual(["stop"]);
-    expect(rowActions(row({ run: run("agent_failed") }))).toEqual(["relaunch"]);
-    expect(rowActions(row({ run: run("audit_failed") }))).toEqual(["relaunch", "verification"]);
-    expect(rowActions(row({ run: run("audit_incomplete") }))).toEqual(["relaunch", "deposit-anyway", "verification"]);
-    expect(rowActions(row({ run: run("deposit_error") }))).toEqual(["retry-deposit", "verification"]);
+    expect(rowActions(row({ run: run("agent_failed") }))).toEqual(["relaunch", "abandon"]);
+    expect(rowActions(row({ run: run("audit_failed") }))).toEqual(["relaunch", "abandon", "verification"]);
+    expect(rowActions(row({ run: run("audit_incomplete") }))).toEqual(["relaunch", "deposit-anyway", "abandon", "verification"]);
+    expect(rowActions(row({ run: run("deposit_error") }))).toEqual(["retry-deposit", "abandon", "verification"]);
     expect(rowActions(row({ run: run("awaiting_human") }))).toEqual(["retry-deposit", "verification"]);
-    expect(rowActions(row({ run: run("conflict") }))).toEqual(["verification"]);
+    expect(rowActions(row({ run: run("conflict") }))).toEqual(["abandon", "verification"]);
     expect(rowActions(row({ depotStatus: "done", depotId: "d43c2a89" }))).toEqual(["verification"]);
     expect(rowActions(row({ depotStatus: "todo" }))).toEqual([]);
+  });
+
+  test("abandon is offered when nothing can have reached the site, and never on a row without a run", () => {
+    const abandonable: RunStatus[] = ["agent_failed", "audit_failed", "audit_incomplete", "deposit_error", "deposit_refused", "conflict"];
+    for (const status of Object.keys(STATUS_VIEW) as RunStatus[]) {
+      expect(rowActions(row({ run: run(status) })).includes("abandon")).toBe(abandonable.includes(status));
+    }
+    expect(rowActions(row({ depotStatus: "todo" }))).not.toContain("abandon");
+    expect(rowActions(row({ depotStatus: "done", depotId: "NA" }))).not.toContain("abandon");
   });
 
   test("the depot number is typed by hand on the two ambiguous deposit states only", () => {

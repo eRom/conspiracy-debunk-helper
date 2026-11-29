@@ -250,6 +250,18 @@ describe("follow-up list", () => {
     expect(html).toContain("Relancer le dépôt");
   });
 
+  test("a failed run offers « Abandonner » as a row pill after « Relancer », carrying its slug and title", () => {
+    const html = renderFollow(state({ snapshot: snapshot({ rows: [row({ title: "Un texte sous paywall", run: run("agent_failed") })] }) }));
+    expect(html).toContain('data-action="abandon"');
+    expect(html).toContain('data-slug="demo"');
+    expect(html).toContain('data-title="Un texte sous paywall"');
+    expect(html.indexOf("Relancer")).toBeGreaterThan(-1);
+    expect(html.indexOf("Abandonner")).toBeGreaterThan(html.indexOf("Relancer"));
+    expectOnlyButtonsAreActionable(html);
+    const published = renderFollow(state({ snapshot: snapshot({ rows: [row({ run: run("published") })] }) }));
+    expect(published).not.toContain("Abandonner");
+  });
+
   test("a running run is stopped from the running block only, not duplicated in the follow-up list", () => {
     const html = renderFollow(state({ snapshot: snapshot({ rows: [row({ run: run("running") })] }) }));
     expect(html).toContain("en cours");
@@ -278,6 +290,16 @@ describe("snapshot handling", () => {
     expect(s.live).toEqual({});
     expect(renderRunning(s)).toContain("newer");
     expect(renderRunning(s)).not.toContain("stale");
+  });
+
+  test("the follow-up panel closes when its row is gone, and stays when the row is still there", () => {
+    const panel = { slug: "demo", title: "Demo", mode: "progress" as const, events: [], verification: null, error: null };
+    const gone = state({ panel });
+    applySnapshot(gone, snapshot({ rows: [row({ folder: "articles/other/" })] }));
+    expect(gone.panel).toBeNull();
+    const kept = state({ panel });
+    applySnapshot(kept, snapshot({ rows: [row({ run: run("agent_failed") })] }));
+    expect(kept.panel).toEqual(panel);
   });
 
   test("the selected agent falls back to the first preset when it no longer exists", () => {

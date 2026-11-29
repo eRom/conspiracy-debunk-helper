@@ -1,0 +1,44 @@
+import { join } from "node:path";
+
+// Racine du projet : app/src/config.ts -> ../.. -> racine
+const projectRoot = join(import.meta.dir, "..", "..");
+const dataDir = join(projectRoot, "app", "data");
+
+export const CONFIG = Object.freeze({
+  projectRoot,
+  dataDir,
+  runsDir: join(dataDir, "runs"),
+  logsDir: join(dataDir, "logs"),
+  bins: Object.freeze({
+    claude: "/Users/recarnot/.local/bin/claude",
+    agy: "/Users/recarnot/.local/bin/agy",
+    node: "/opt/homebrew/bin/node",
+    python: "/opt/homebrew/bin/python3",
+  }),
+  phiRunner: "/Users/recarnot/.claude/skills/phi-browser/scripts/runner.mjs",
+  siteBase: "https://conspiracydebunk.info",
+  pseudo: "eRom",
+  credit: true,
+  port: 4848,
+  turnstileTimeoutS: 30,
+  auditRetries: 3,
+  auditRetryDelayMs: 600_000,
+  publishedRefreshMs: 600_000,
+  tickMs: 5_000,
+  // Quand true, la main est demandée à Romain avant tout POST, même avec un jeton Turnstile présent.
+  forceHandoff: false,
+});
+
+/**
+ * Environnement des processus lancés (agents, runner Phi) : copie de process.env
+ * sans CLAUDECODE ni variable préfixée CLAUDE_CODE_ ou ORCA_, puis fusion de `extra`.
+ */
+export function childEnv(extra: Record<string, string> = {}): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined) continue;
+    if (key === "CLAUDECODE" || key.startsWith("CLAUDE_CODE_") || key.startsWith("ORCA_")) continue;
+    env[key] = value;
+  }
+  return { ...env, ...extra };
+}

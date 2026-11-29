@@ -10,9 +10,11 @@ __pycache__/
 app/data/
 
 # Réglages locaux Claude Code
+_memory_/
 .claude/
 .agents/
 .superpowers/
+docs/superpowers/
 
 # Fichiers temporaires des agents (skill conspiracy-debunk)
 scratch/

@@ -26,7 +26,7 @@ export function parseAuditOutput(exitCode: number, output: string): AuditResult 
 /** Rejoue le script d'audit du skill sur articles/<slug>, cwd = racine du projet. */
 export async function runAudit(root: string, slug: string): Promise<AuditResult> {
   const proc = Bun.spawn(
-    [CONFIG.bins.python, ".agents/skills/conspiracy-debunk/scripts/audit_verification.py", `articles/${slug}`],
+    [CONFIG.bins.python, "./skills/conspiracy-debunk/scripts/audit_verification.py", `articles/${slug}`],
     { cwd: root, env: childEnv(), stdout: "pipe", stderr: "pipe", stdin: "ignore" },
   );
   const [stdout, stderr, exitCode] = await Promise.all([

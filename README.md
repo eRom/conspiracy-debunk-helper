@@ -1,0 +1,58 @@
+# Conspiracy Debunk
+
+Contributions au programme « Participer » de [conspiracydebunk.info](https://conspiracydebunk.info/participer/) : des agents IA vérifient les textes de Conspiracy Watch selon le protocole du site, puis la vérification est déposée sur le site.
+
+## Contenu
+
+- `PROTOCOLE.md` : le protocole de vérification du site, en 10 points.
+- `skills/conspiracy-debunk/` : la skill d'agent (déroulé de la vérification, modèle de notes, script d'audit).
+- `DEPOT.md` : le suivi des textes (dossier, date, numéro de dépôt, état `todo` / `in-progress` / `done`).
+- `articles/<slug>/` : un dossier par texte (`MISSION.md`, `NOTES.md`, `VERIFICATION.md`), non versionné.
+- `app/` : Debunk Desk, le poste local qui enchaîne tirage, vérification, audit et dépôt.
+
+## Installer la skill
+
+La skill vit dans `skills/conspiracy-debunk/`. Les agents la cherchent ailleurs : Claude Code dans `.claude/skills/`, Antigravity, Codex et Gemini CLI dans `.agents/skills/`. Ces deux dossiers ne sont pas versionnés : l'installation est à refaire après chaque clone.
+
+### Avec bash
+
+Depuis la racine du dépôt, deux liens symboliques. Ils suivent toute modification de la skill :
+
+```bash
+mkdir -p .claude/skills .agents/skills
+ln -s ../../skills/conspiracy-debunk .claude/skills/conspiracy-debunk
+ln -s ../../skills/conspiracy-debunk .agents/skills/conspiracy-debunk
+```
+
+### Avec skills.sh
+
+La CLI [`skills`](https://skills.sh) installe depuis un chemin local :
+
+```bash
+npx skills add ./skills/conspiracy-debunk -a claude-code antigravity
+```
+
+Pour la skill seule, sans le reste du dépôt, une fois celui-ci publié sur GitHub :
+
+```bash
+npx skills add <compte>/<dépôt> --skill conspiracy-debunk -a claude-code antigravity
+```
+
+Installée seule, la skill attend à la racine du projet où travaille l'agent : `PROTOCOLE.md`, `DEPOT.md` et un dossier `articles/`.
+
+## Debunk Desk
+
+Prérequis : [bun](https://bun.sh), `python3` (script d'audit), la CLI `claude` et/ou `agy`, et Phi Browser pour le dépôt. Les chemins des binaires sont dans `app/src/config.ts`.
+
+```bash
+cd app && bun start
+```
+
+L'interface s'ouvre sur http://127.0.0.1:4848. Quand l'audit d'une vérification est vert, le dépôt part tout seul via Phi, sous le pseudo défini dans `app/src/config.ts`.
+
+Variables d'environnement :
+
+- `DESK_DRY_DEPOSIT=1` : aucun dépôt n'est envoyé, pour manipuler l'interface sans conséquence.
+- `DESK_FORCE_HANDOFF=1` : Phi demande la main avant chaque envoi, même quand le jeton Turnstile est déjà là.
+
+Tests : `cd app && bun test`.

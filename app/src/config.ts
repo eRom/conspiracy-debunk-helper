@@ -21,7 +21,9 @@ export const CONFIG = Object.freeze({
   siteBase: "https://conspiracydebunk.info",
   pseudo: "eRom",
   credit: true,
-  port: 4848,
+  // Port du service launchd (com.erom.debunk-desk) : un `bun start` lancé à côté échoue sur le port occupé
+  // au lieu de faire tourner un second orchestrateur sur les mêmes données.
+  port: 7914,
   turnstileTimeoutS: 30,
   auditRetries: 3,
   auditRetryDelayMs: 600_000,

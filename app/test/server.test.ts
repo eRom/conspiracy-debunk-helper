@@ -267,6 +267,22 @@ describe("api", () => {
     expect(calls).toEqual(["draw"]);
   });
 
+  test("under the public name, the page and its script load, without source maps or local paths", async () => {
+    const { orch } = fakeOrchestrator();
+    const { base } = start(orch, createEventBus(), "https://forge.example.ts.net:8457");
+    const headers = { host: "forge.example.ts.net:8457" };
+    const page = await fetch(base + "/", { headers });
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    const script = /<script[^>]+src="([^"]+)"/.exec(html)?.[1];
+    expect(script).toBeDefined();
+    const js = await fetch(new URL(script!, base + "/").href, { headers });
+    expect(js.status).toBe(200);
+    const code = await js.text();
+    expect(code).not.toContain("sourceMappingURL");
+    expect(html + code).not.toContain("/Users/");
+  });
+
   test("without a public origin, the tailnet name is refused", async () => {
     const { orch, calls } = fakeOrchestrator();
     const { base } = start(orch);
@@ -511,6 +527,25 @@ describe("startDesk (I1)", () => {
     release();
     const desk = await starting;
     expect((await post(base + "/api/draw")).status).toBe(200);
+    expect(calls).toEqual(["draw"]);
+    desk.stop();
+  });
+
+  test("the public origin given to startDesk reaches the guard", async () => {
+    const { orch, calls } = fakeOrchestrator();
+    const runtime = Object.assign(orch, { reconcile: async () => {}, refreshPublished: async () => {}, tick: async () => {} });
+    const desk = await startDesk(runtime, {
+      port: 0,
+      tickMs: 60_000,
+      publishedRefreshMs: 60_000,
+      publicOrigin: "https://forge.example.ts.net:8457",
+      onListening: (server) => servers.push(server),
+    });
+    const res = await fetch("http://127.0.0.1:" + desk.server.port + "/api/draw", {
+      method: "POST",
+      headers: { host: "forge.example.ts.net:8457", origin: "https://forge.example.ts.net:8457" },
+    });
+    expect(res.status).toBe(200);
     expect(calls).toEqual(["draw"]);
     desk.stop();
   });

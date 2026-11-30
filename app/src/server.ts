@@ -174,9 +174,11 @@ export function createServer(
   const server = Bun.serve({
     port: opts.port,
     hostname: opts.hostname,
-    // Sans HMR, Bun ne refuse plus la page pour un Host étranger (« Host header does not match the dev server ») :
-    // indispensable derrière `tailscale serve`. La page est statique ; l'API reste sous la garde Host/Origin ci-dessous.
-    development: { hmr: false },
+    // Mode production : le serveur de dev de Bun refusait la page pour tout Host étranger (« Host header does not
+    // match the dev server »), ce qui bloque `tailscale serve`. Sans lui, la page est servie à tout Host : elle reste
+    // statique, minifiée et sans source map ; l'API est sous la garde Host/Origin ci-dessous.
+    // Contrepartie : une modification de web/ demande un redémarrage du serveur.
+    development: false,
     idleTimeout: 0, // le flux SSE reste ouvert sans limite ; les pings évitent les coupures intermédiaires
     routes: { "/": index },
     async fetch(req) {
@@ -309,6 +311,12 @@ async function main() {
   });
   try {
     const publicOrigin = resolvePublicOrigin(process.env.DESK_PUBLIC_ORIGIN);
+    if (process.env.DESK_PUBLIC_ORIGIN !== undefined && publicOrigin === null) {
+      // Sans cette trace, la page se charge mais chaque appel d'API répond 403 sans indice.
+      const warning = "DESK_PUBLIC_ORIGIN ignored (expected a bare https origin): " + process.env.DESK_PUBLIC_ORIGIN;
+      journal(warning);
+      console.error(warning);
+    }
     const { server } = await startDesk(
       orch,
       { port: resolvePort(process.env.DESK_PORT, CONFIG.port), tickMs: CONFIG.tickMs, publishedRefreshMs: CONFIG.publishedRefreshMs, publicOrigin },

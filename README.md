@@ -48,12 +48,13 @@ Prérequis : [bun](https://bun.sh), `python3` (script d'audit), la CLI `claude` 
 cd app && bun start
 ```
 
-L'interface s'ouvre sur http://127.0.0.1:4848. Quand l'audit d'une vérification est vert, le dépôt part tout seul via Phi, sous le pseudo défini dans `app/src/config.ts`.
+L'interface s'ouvre sur http://127.0.0.1:7914. Quand l'audit d'une vérification est vert, le dépôt part tout seul via Phi, sous le pseudo défini dans `app/src/config.ts`.
 
 Variables d'environnement :
 
 - `DESK_DRY_DEPOSIT=1` : aucun dépôt n'est envoyé, pour manipuler l'interface sans conséquence.
 - `DESK_FORCE_HANDOFF=1` : Phi demande la main avant chaque envoi, même quand le jeton Turnstile est déjà là.
-- `DESK_PORT=4849` : port d'écoute à la place de 4848, pour lancer une copie de test à côté de l'exemplaire en service (une valeur invalide garde 4848).
+- `DESK_PORT=7915` : port d'écoute à la place de 7914, pour lancer une copie de test à côté de l'exemplaire en service (une valeur invalide garde 7914). La copie partage `app/data` : à combiner avec `DESK_DRY_DEPOSIT=1`.
+- `DESK_PUBLIC_ORIGIN=https://<machine>.<tailnet>.ts.net:8457` : origine admise en plus de localhost, pour piloter le Desk depuis un autre appareil via `tailscale serve`. Seule une origine https nue est retenue ; une autre valeur est ignorée et signalée dans le journal.
 
 Tests : `cd app && bun test`.

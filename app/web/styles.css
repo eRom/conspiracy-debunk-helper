@@ -744,3 +744,272 @@ a:focus-visible {
   color: var(--label-4);
   cursor: default;
 }
+
+/* ---------------------------------------------------------------- téléphone (≤ 640px, servi par tailscale serve) */
+
+/*
+ * Sous 640px, les tableaux à colonnes fixes deviennent des rangées empilées : titre en entier sur la
+ * première ligne, puis les métadonnées qui passent à la ligne d'elles-mêmes. La pastille sort du flux
+ * pour que toutes les lignes s'alignent sous le titre. Les contrôles grandissent pour le doigt.
+ */
+@media (max-width: 640px) {
+  :root {
+    --control-h: calc(var(--grid) * 9.5);
+    --button-h: calc(var(--grid) * 9);
+    --button-sm-h: calc(var(--grid) * 8);
+    --pad-x: var(--sp-4);
+    --dot-top: calc((1lh - var(--status-dot)) / 2);
+  }
+
+  body {
+    font-size: var(--text-md-body);
+  }
+
+  .shell,
+  .panel {
+    height: 100dvh;
+  }
+
+  /* En-tête : le titre sur sa ligne, les compteurs dessous, repliés si besoin. */
+  .topbar {
+    flex-wrap: wrap;
+    row-gap: var(--sp-1);
+    height: auto;
+    padding: var(--sp-3) var(--pad-x);
+  }
+
+  .counters {
+    flex-wrap: wrap;
+    column-gap: var(--sp-3);
+    row-gap: 0;
+    white-space: normal;
+  }
+
+  .alert,
+  .row-hint,
+  .section {
+    padding-left: var(--pad-x);
+    padding-right: var(--pad-x);
+  }
+
+  .alert {
+    flex-wrap: wrap;
+    padding-top: var(--sp-2);
+    padding-bottom: var(--sp-2);
+  }
+
+  /* Tirage : texte, puis choix de l'agent sur toute la largeur, puis les deux gestes côte à côte. */
+  .draw {
+    padding: var(--sp-4) var(--pad-x);
+  }
+
+  .draw-row {
+    flex-wrap: wrap;
+    row-gap: var(--sp-2);
+  }
+
+  .draw-row:has(.draw-text) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas:
+      "text text"
+      "agent agent"
+      "other launch";
+    gap: var(--sp-3);
+  }
+
+  .draw-text {
+    grid-area: text;
+  }
+
+  .draw-title {
+    white-space: normal;
+  }
+
+  .draw-agent {
+    grid-area: agent;
+  }
+
+  .draw-agent .seg {
+    flex: 1;
+  }
+
+  .seg .btn {
+    flex: 1;
+    justify-content: center;
+  }
+
+  .draw-row > .btn[data-action="draw"] {
+    grid-area: other;
+    justify-content: center;
+  }
+
+  .draw-row > .btn[data-action="launch"] {
+    grid-area: launch;
+    justify-content: center;
+  }
+
+  /* Rangées : marges réduites, hauteur libre. */
+  .row {
+    margin: 0 var(--sp-2);
+  }
+
+  /* En cours : titre en tête (chevron à droite), puis agent · durée · état, puis la dernière étape. */
+  .row-running {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    padding-right: 0;
+  }
+
+  .row-main,
+  .row-line {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: var(--sp-3);
+    row-gap: var(--sp-1);
+    height: auto;
+    min-height: 0;
+    padding: var(--sp-2) var(--sp-2) var(--sp-2) calc(var(--sp-2) + var(--indent-extra));
+  }
+
+  .row-main > .dot,
+  .row-line > .dot {
+    position: absolute;
+    top: calc(var(--sp-2) + var(--dot-top));
+    left: var(--sp-2);
+  }
+
+  .row-main > .cell-title,
+  .row-line > .cell-title {
+    flex: 1 0 100%;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+
+  .row-main > .cell-title {
+    padding-right: var(--sp-4);
+  }
+
+  .row-main > .chev {
+    position: absolute;
+    top: var(--sp-2);
+    right: var(--sp-2);
+  }
+
+  .row-main > .cell-state {
+    order: 1;
+  }
+
+  .row-main > .cell-agent {
+    order: 2;
+  }
+
+  .row-main > .cell-duration {
+    order: 3;
+  }
+
+  .row-main > .step {
+    order: 4;
+    flex: 1 0 100%;
+  }
+
+  .row-running > .btn {
+    align-self: flex-start;
+    margin: 0 0 var(--sp-2) calc(var(--sp-2) + var(--indent-extra));
+  }
+
+  /* Suivi : titre, puis état · agent · date · numéro, puis les liens et VERIFICATION.md. */
+  .row-line > .cell-state {
+    order: 1;
+  }
+
+  .row-line > .cell-agent {
+    order: 2;
+  }
+
+  .row-line > .cell-date {
+    order: 3;
+  }
+
+  .row-line > .cell-id {
+    order: 4;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Saut de ligne forcé entre les métadonnées et les liens. */
+  .row-line::after {
+    content: "";
+    order: 5;
+    flex-basis: 100%;
+    height: 0;
+    margin-top: calc(var(--sp-1) * -1);
+  }
+
+  .row-line > .cell-link {
+    order: 6;
+  }
+
+  .row-line > .cell-verify {
+    order: 7;
+    margin-left: auto;
+  }
+
+  /* Le lien garde sa zone de tap sans gonfler la ligne : marge négative égale au rembourrage vertical. */
+  .row-line > .cell-verify .btn-link {
+    height: auto;
+    padding-top: var(--sp-1);
+    padding-bottom: var(--sp-1);
+    margin: calc(var(--sp-1) * -1) 0;
+  }
+
+  .row-line > .cell-link:empty,
+  .row-line > .cell-verify:empty {
+    display: none;
+  }
+
+  .row-extra {
+    padding-top: 0;
+  }
+
+  /* Panneau de suivi : plein écran par-dessus la liste. */
+  .panel {
+    position: fixed;
+    inset: 0;
+    z-index: 2;
+    width: 100%;
+    box-shadow: none;
+  }
+
+  .panel-head {
+    height: auto;
+    min-height: var(--header-h);
+    padding: var(--sp-2) var(--pad-x);
+  }
+
+  .panel-tabs,
+  .panel-body {
+    padding-left: var(--pad-x);
+    padding-right: var(--pad-x);
+  }
+
+  /* Safari zoome sur un champ sous 16px : le champ du dialogue reste à 16px. */
+  .field {
+    font-size: max(var(--text-mono-terminal), 1rem);
+  }
+
+  .dialog {
+    max-width: calc(100vw - var(--sp-4) * 2);
+  }
+
+  .dialog-actions .btn {
+    flex: 1;
+    justify-content: center;
+  }
+}

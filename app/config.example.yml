@@ -1,0 +1,28 @@
+# Réglages du Debunk Desk, propres à chaque poste.
+# Copier ce fichier en app/config.yml (non versionné), puis l'adapter.
+# Les chemins acceptent ~ pour le dossier personnel.
+
+# Binaires lancés par le Desk. Chemins absolus : un service launchd ne voit pas
+# forcément le PATH du Terminal. Seule la CLI de l'agent utilisé doit exister.
+bins:
+  claude: ~/.local/bin/claude
+  agy: ~/.local/bin/agy
+  node: /opt/homebrew/bin/node # Node 22+, pour le runner Phi
+  python: /opt/homebrew/bin/python3 # script d'audit
+  trash: /usr/bin/trash # corbeille macOS, pour « Abandonner »
+
+# Runner de la skill phi-browser, installée depuis Phi
+# (Réglages > Développeur > Installer le Skill phi-browser > Claude Code).
+phiRunner: ~/.claude/skills/phi-browser/scripts/runner.mjs
+
+# Pseudo sous lequel les vérifications sont déposées sur conspiracydebunk.info.
+pseudo: MonPseudo
+# Champ « credit » du formulaire de dépôt : créditer le pseudo sur la vérification publiée.
+credit: true
+
+# Port d'écoute de l'interface (http://127.0.0.1:<port>). DESK_PORT le remplace au lancement.
+port: 7914
+
+# true : Phi demande la main avant chaque envoi, même quand le jeton Turnstile est déjà là.
+# DESK_FORCE_HANDOFF=1 produit le même effet pour un seul lancement.
+forceHandoff: false

@@ -1,5 +1,49 @@
 import { describe, expect, test } from "bun:test";
-import { resolvePort, resolvePublicOrigin } from "../src/config.ts";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { loadSettings, parseSettings, resolvePort, resolvePublicOrigin } from "../src/config.ts";
+
+const EXAMPLE_PATH = join(import.meta.dir, "..", "config.example.yml");
+const example = readFileSync(EXAMPLE_PATH, "utf8");
+
+describe("parseSettings", () => {
+  test("the shipped example is a valid config, with ~ expanded to the home directory", () => {
+    const settings = parseSettings(example, "example");
+    expect(settings.bins.claude).toBe(join(homedir(), ".local/bin/claude"));
+    expect(settings.phiRunner).toBe(join(homedir(), ".claude/skills/phi-browser/scripts/runner.mjs"));
+    expect(settings.bins.node).toBe("/opt/homebrew/bin/node");
+    expect(typeof settings.credit).toBe("boolean");
+  });
+
+  test("every missing or mistyped key is reported in one error, with the file name", () => {
+    const broken = example
+      .replace(/^pseudo:.*$/m, "pseudo: ''")
+      .replace(/^port:.*$/m, "port: 99999")
+      .replace(/^credit:.*$/m, "credit: yes please")
+      .replace(/^  agy:.*\n/m, "");
+    expect(() => parseSettings(broken, "broken.yml")).toThrow(
+      /^broken\.yml: .*bins\.agy must be a non-empty string.*pseudo must be a non-empty string.*credit must be true or false/,
+    );
+    expect(() => parseSettings(broken, "broken.yml")).toThrow(/port must be an integer from 1 to 65535/);
+  });
+
+  test("a misspelled key is rejected instead of silently ignored", () => {
+    expect(() => parseSettings(example.replace("pseudo:", "pseudp:"), "typo.yml")).toThrow(/unknown key pseudp/);
+    expect(() => parseSettings(example.replace("  python:", "  pyton:"), "typo.yml")).toThrow(/unknown key bins\.pyton/);
+  });
+
+  test("a file that is not a YAML mapping is rejected", () => {
+    expect(() => parseSettings("bins: [unclosed", "bad.yml")).toThrow(/^bad\.yml: invalid YAML/);
+    expect(() => parseSettings("- a\n- b\n", "list.yml")).toThrow(/expected a mapping/);
+  });
+
+  test("a missing config file points to the example to copy", () => {
+    expect(() => loadSettings(join(import.meta.dir, "no-such-config.yml"))).toThrow(
+      /copy app\/config\.example\.yml to app\/config\.yml/,
+    );
+  });
+});
 
 describe("resolvePort", () => {
   const fallback = 4000;

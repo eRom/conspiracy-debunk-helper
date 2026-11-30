@@ -10,6 +10,27 @@ Contributions au programme « Participer » de [conspiracydebunk.info](https://c
 - `articles/<slug>/` : un dossier par texte (`MISSION.md`, `NOTES.md`, `VERIFICATION.md`), non versionné.
 - `app/` : Debunk Desk, le poste local qui enchaîne tirage, vérification, audit et dépôt.
 
+## Pré-requis
+
+- [bun](https://bun.sh) pour Debunk Desk, `python3` pour le script d'audit.
+- La CLI d'au moins un agent : `claude` (Claude Code) et/ou `agy` (Antigravity).
+- Node 22 ou plus, exigé par la skill phi-browser.
+- Phi Browser, pour le dépôt (voir ci-dessous).
+
+### Phi Browser
+
+**Pourquoi.** Le formulaire de dépôt de conspiracydebunk.info est protégé par Cloudflare Turnstile. Debunk Desk ne l'attaque pas en HTTP brut : il pilote Phi par le protocole DevTools (CDP), dans un Espace dédié qui réutilise la session du navigateur. Quand Turnstile exige une vérification humaine, Phi vous passe la main, puis reprend l'envoi une fois la main rendue.
+
+**Installer Phi.** Télécharger l'application sur [phibrowser.com](https://phibrowser.com/fr/).
+
+**Installer la skill phi-browser.** Dans Phi, Réglages > Développeur :
+
+1. Activer « Autoriser les agents à contrôler Phi (CDP) ».
+2. Sur « Installer le Skill phi-browser », ouvrir « Ajouter le skill à… » et choisir Claude Code. La skill arrive dans `~/.claude/skills/phi-browser/`, le chemin attendu par `phiRunner` dans `app/config.yml`.
+3. Au premier dépôt, Phi demande d'autoriser le Desk. Pour un Desk lancé en service, sans personne devant l'écran, activer « Autoriser tous les agents ».
+
+![Réglages > Développeur de Phi : installer la skill phi-browser](media/phi-install-agent-skill.png)
+
 ## Installer la skill
 
 La skill vit dans `skills/conspiracy-debunk/`. Les agents la cherchent ailleurs : Claude Code dans `.claude/skills/`, Antigravity, Codex et Gemini CLI dans `.agents/skills/`. Ces deux dossiers ne sont pas versionnés : l'installation est à refaire après chaque clone.
@@ -42,13 +63,17 @@ Installée seule, la skill attend à la racine du projet où travaille l'agent :
 
 ## Debunk Desk
 
-Prérequis : [bun](https://bun.sh), `python3` (script d'audit), la CLI `claude` et/ou `agy`, et Phi Browser pour le dépôt. Les chemins des binaires sont dans `app/src/config.ts`.
+Voir [Pré-requis](#pré-requis). Les réglages propres au poste (chemins des binaires, runner Phi, pseudo de dépôt, port) vivent dans `app/config.yml`, non versionné. À la première installation :
 
 ```bash
-cd app && bun start
+cd app
+cp config.example.yml config.yml   # puis adapter les chemins et le pseudo
+bun start
 ```
 
-L'interface s'ouvre sur http://127.0.0.1:7914. Quand l'audit d'une vérification est vert, le dépôt part tout seul via Phi, sous le pseudo défini dans `app/src/config.ts`.
+Sans `config.yml`, ou avec une clé manquante, mal typée ou inconnue, le Desk refuse de démarrer et nomme la clé fautive.
+
+L'interface s'ouvre sur http://127.0.0.1:7914. Quand l'audit d'une vérification est vert, le dépôt part tout seul via Phi, sous le `pseudo` de `app/config.yml`.
 
 Variables d'environnement :
 

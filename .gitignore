@@ -6,8 +6,9 @@ articles/*
 __pycache__/
 .DS_Store
 
-# État local de l'app (runs, journaux, jetons de tirage)
+# État local de l'app (runs, journaux, jetons de tirage) et réglages du poste
 app/data/
+app/config.yml
 
 # Réglages locaux Claude Code
 _memory_/

@@ -76,8 +76,8 @@ afterEach(() => {
   while (servers.length) servers.pop()!.stop(true);
 });
 
-function start(orch: DeskApi, bus = createEventBus()) {
-  const server = createServer(orch, { port: 0, hostname: "127.0.0.1" }, bus);
+function start(orch: DeskApi, bus = createEventBus(), publicOrigin?: string) {
+  const server = createServer(orch, { port: 0, hostname: "127.0.0.1", publicOrigin }, bus);
   servers.push(server);
   return { server, bus, base: "http://127.0.0.1:" + server.port };
 }
@@ -239,6 +239,40 @@ describe("api", () => {
     });
     expect(viaName.status).toBe(200);
     expect(calls).toEqual(["draw", "draw"]);
+  });
+
+  test("the public tailnet origin is accepted, and only that exact name", async () => {
+    const { orch, calls } = fakeOrchestrator();
+    const publicOrigin = "https://forge.example.ts.net:8457";
+    const { base } = start(orch, createEventBus(), publicOrigin);
+    const viaTailnet = await fetch(base + "/api/draw", {
+      method: "POST",
+      headers: { host: "forge.example.ts.net:8457", origin: publicOrigin },
+    });
+    expect(viaTailnet.status).toBe(200);
+    const page = await fetch(base + "/", { headers: { host: "forge.example.ts.net:8457" } });
+    expect(page.status).toBe(200);
+    const otherPort = await fetch(base + "/api/snapshot", { headers: { host: "forge.example.ts.net:8458" } });
+    expect(otherPort.status).toBe(403);
+    const plainHttp = await fetch(base + "/api/draw", {
+      method: "POST",
+      headers: { host: "forge.example.ts.net:8457", origin: "http://forge.example.ts.net:8457" },
+    });
+    expect(plainHttp.status).toBe(403);
+    const crossSite = await fetch(base + "/api/draw", {
+      method: "POST",
+      headers: { host: "forge.example.ts.net:8457", origin: "https://evil.example" },
+    });
+    expect(crossSite.status).toBe(403);
+    expect(calls).toEqual(["draw"]);
+  });
+
+  test("without a public origin, the tailnet name is refused", async () => {
+    const { orch, calls } = fakeOrchestrator();
+    const { base } = start(orch);
+    const res = await fetch(base + "/api/snapshot", { headers: { host: "forge.example.ts.net:8457" } });
+    expect(res.status).toBe(403);
+    expect(calls).toEqual([]);
   });
 
   test("abandon is 404 on an unknown run, 409 when refused, 200 when it goes through, and 500 when trashing fails", async () => {

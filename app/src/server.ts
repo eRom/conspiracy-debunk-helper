@@ -1,7 +1,7 @@
 import index from "../web/index.html";
 import { isAlive, launchDetached, stopRun } from "./agents.ts";
 import { runAudit } from "./audit.ts";
-import { CONFIG, resolvePort } from "./config.ts";
+import { CONFIG, resolvePort, resolvePublicOrigin } from "./config.ts";
 import { depositRun } from "./deposit.ts";
 import { DEPOT_ID_PATTERN } from "./depot-id.ts";
 import { createJournal } from "./journal.ts";
@@ -167,20 +167,31 @@ async function runRoute(orch: DeskApi, req: Request, slug: string, action: strin
 export function createServer(
   orch: DeskApi,
   // isReady : tant qu'il rend false, l'API répond 503 (la reprise des runs n'est pas terminée).
-  opts: { port: number; hostname: "127.0.0.1"; isReady?: () => boolean },
+  // publicOrigin : seule origine admise en plus de localhost (l'URL `tailscale serve`), déjà validée par resolvePublicOrigin.
+  opts: { port: number; hostname: "127.0.0.1"; isReady?: () => boolean; publicOrigin?: string | null },
   bus: EventBus = createEventBus(),
 ) {
   const server = Bun.serve({
     port: opts.port,
     hostname: opts.hostname,
+    // Sans HMR, Bun ne refuse plus la page pour un Host étranger (« Host header does not match the dev server ») :
+    // indispensable derrière `tailscale serve`. La page est statique ; l'API reste sous la garde Host/Origin ci-dessous.
+    development: { hmr: false },
     idleTimeout: 0, // le flux SSE reste ouvert sans limite ; les pings évitent les coupures intermédiaires
     routes: { "/": index },
     async fetch(req) {
       // Un site tiers (CSRF) ou un nom DNS rebindé ne doit pas pouvoir piloter l'app : le dépôt est public.
-      const allowedHosts = ["127.0.0.1:" + server.port, "localhost:" + server.port];
+      // Le proxy `tailscale serve` transmet le Host d'origine : l'URL publique est admise par son nom exact, rien d'autre.
+      const localHosts = ["127.0.0.1:" + server.port, "localhost:" + server.port];
+      const allowedHosts = [...localHosts];
+      const allowedOrigins = localHosts.map((h) => "http://" + h);
+      if (opts.publicOrigin) {
+        allowedHosts.push(new URL(opts.publicOrigin).host);
+        allowedOrigins.push(opts.publicOrigin);
+      }
       const host = req.headers.get("host") ?? "";
       const origin = req.headers.get("origin");
-      if (!allowedHosts.includes(host) || (origin !== null && !allowedHosts.some((h) => origin === "http://" + h))) {
+      if (!allowedHosts.includes(host) || (origin !== null && !allowedOrigins.includes(origin))) {
         return fail(403, "origine refusée");
       }
 
@@ -238,12 +249,13 @@ export async function startDesk(
     port: number;
     tickMs: number;
     publishedRefreshMs: number;
+    publicOrigin?: string | null;
     onListening?: (server: ReturnType<typeof createServer>) => void;
   },
   bus: EventBus = createEventBus(),
 ) {
   let ready = false;
-  const server = createServer(orch, { port: opts.port, hostname: "127.0.0.1", isReady: () => ready }, bus);
+  const server = createServer(orch, { port: opts.port, hostname: "127.0.0.1", isReady: () => ready, publicOrigin: opts.publicOrigin }, bus);
   opts.onListening?.(server);
   try {
     await orch.reconcile();
@@ -296,8 +308,13 @@ async function main() {
     log: journal,
   });
   try {
-    const { server } = await startDesk(orch, { port: resolvePort(process.env.DESK_PORT, CONFIG.port), tickMs: CONFIG.tickMs, publishedRefreshMs: CONFIG.publishedRefreshMs }, bus);
-    journal("server started http://127.0.0.1:" + server.port);
+    const publicOrigin = resolvePublicOrigin(process.env.DESK_PUBLIC_ORIGIN);
+    const { server } = await startDesk(
+      orch,
+      { port: resolvePort(process.env.DESK_PORT, CONFIG.port), tickMs: CONFIG.tickMs, publishedRefreshMs: CONFIG.publishedRefreshMs, publicOrigin },
+      bus,
+    );
+    journal("server started http://127.0.0.1:" + server.port + (publicOrigin ? " (public " + publicOrigin + ")" : ""));
   } catch (e) {
     // Port occupé ou reprise impossible : on sort sans toucher aux runs (un exemplaire est peut-être déjà en route).
     console.error("Debunk Desk n'a pas démarré : " + errorMessage(e));

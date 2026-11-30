@@ -42,6 +42,24 @@ export function resolvePort(raw: string | undefined, fallback: number): number {
 }
 
 /**
+ * Origine publique acceptée en plus de localhost (DESK_PUBLIC_ORIGIN), par exemple l'URL
+ * `tailscale serve` du poste. Seule une origine https nue (ni chemin, ni requête, ni identifiants) est retenue :
+ * toute autre valeur est ignorée et le poste reste limité à localhost.
+ */
+export function resolvePublicOrigin(raw: string | undefined): string | null {
+  if (raw === undefined) return null;
+  let url: URL;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) return null;
+  if (url.pathname !== "/") return null;
+  return url.origin;
+}
+
+/**
  * Environnement des processus lancés (agents, runner Phi) : copie de process.env
  * sans CLAUDECODE ni variable préfixée CLAUDE_CODE_ ou ORCA_, puis fusion de `extra`.
  */

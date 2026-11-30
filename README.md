@@ -95,3 +95,11 @@ Variables d'environnement :
 - `DESK_PUBLIC_ORIGIN=https://<machine>.<tailnet>.ts.net:8457` : origine admise en plus de localhost, pour piloter le Desk depuis un autre appareil via `tailscale serve`. Seule une origine https nue est retenue ; une autre valeur est ignorée et signalée dans le journal.
 
 Tests : `cd app && bun test`.
+
+
+## Screens
+
+| macOS          | iOS |
+| ------------ | --- |
+| ![](media/macos.png) | ![](media/ios.png) |
+

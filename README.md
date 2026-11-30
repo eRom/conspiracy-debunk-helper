@@ -2,6 +2,8 @@
 
 Contributions au programme « Participer » de [conspiracydebunk.info](https://conspiracydebunk.info/participer/) : des agents IA vérifient les textes de Conspiracy Watch selon le protocole du site, puis la vérification est déposée sur le site.
 
+![macOS](https://img.shields.io/badge/platform-macOS-lightgrey) ![phi](https://img.shields.io/badge/browser-Phi_Browser-lightgrey) ![claude](https://img.shields.io/badge/agent-Claude_Code-orange) ![antigravity](https://img.shields.io/badge/agent-Antigravity-blue)
+
 ## Contenu
 
 - `PROTOCOLE.md` : le protocole de vérification du site, en 10 points.

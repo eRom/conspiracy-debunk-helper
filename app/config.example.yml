@@ -4,6 +4,7 @@
 
 # Binaires lancés par le Desk. Chemins absolus : un service launchd ne voit pas
 # forcément le PATH du Terminal. Seule la CLI de l'agent utilisé doit exister.
+# Lance les agents avec les valeurs de "model" et "effort" par défaut de chacun.
 bins:
   claude: ~/.local/bin/claude
   agy: ~/.local/bin/agy

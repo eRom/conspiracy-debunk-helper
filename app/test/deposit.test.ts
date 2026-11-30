@@ -153,6 +153,15 @@ describe("mapDepositResponse", () => {
     });
   });
 
+  test("202 with ok and controle is under_review: accepted, held for human review, no number to type", () => {
+    const body = { ok: true, controle: true, message: "Merci. Votre dépôt contient des formulations qui demandent une relecture humaine avant traitement." };
+    expect(mapDepositResponse(202, body, base)).toMatchObject({ status: "under_review", message: body.message });
+    expect(mapDepositResponse(202, { ok: true, controle: true }, base).status).toBe("under_review");
+    // sans ok ni controle, la 202 reste ambiguë
+    expect(mapDepositResponse(202, { controle: true, message: "m" }, base).status).toBe("deposit_unclear");
+    expect(mapDepositResponse(202, { ok: false, controle: true, message: "m" }, base).status).toBe("deposit_unclear");
+  });
+
   test("409 is conflict, or needs_check when the deposit was replayed", () => {
     expect(mapDepositResponse(409, { erreur: "déjà vérifié" }, base)).toMatchObject({
       status: "conflict",

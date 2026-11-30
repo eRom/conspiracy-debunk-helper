@@ -16,6 +16,7 @@ export type RunStatus =
   | "needs_check"
   | "deposit_refused"
   | "deposit_unclear"
+  | "under_review"
   | "deposit_error"
   | "published";
 

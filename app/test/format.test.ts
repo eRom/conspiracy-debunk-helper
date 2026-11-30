@@ -85,6 +85,7 @@ describe("states", () => {
       audit_incomplete: ["audit incomplet", "yellow"],
       needs_check: ["à vérifier", "yellow"],
       deposit_unclear: ["dépôt à clarifier", "yellow"],
+      under_review: ["en relecture", "yellow"],
       agent_failed: ["agent en échec", "red"],
       audit_failed: ["audit KO", "red"],
       deposit_refused: ["dépôt refusé", "red"],
@@ -146,6 +147,11 @@ describe("row actions", () => {
     expect(rowActions(row({ run: run("needs_check") }))).toEqual(["depot-id", "verification"]);
     expect(rowActions(row({ run: run("deposit_unclear") }))).toEqual(["retry-deposit", "depot-id", "verification"]);
     expect(rowActions(row({ depotStatus: "done", depotId: "d43c2a89" }))).not.toContain("depot-id");
+  });
+
+  test("a deposit under human review offers neither a number to type, a resend nor an abandon", () => {
+    expect(rowActions(row({ run: run("under_review") }))).toEqual(["verification"]);
+    expect(detailText(run("under_review", { siteMessage: "relecture humaine avant traitement" }))).toBe("relecture humaine avant traitement");
   });
 
   test("a folder outside articles/<slug>/ has no VERIFICATION.md to open", () => {

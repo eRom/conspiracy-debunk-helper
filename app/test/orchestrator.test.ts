@@ -1687,7 +1687,7 @@ describe("manual depot id", () => {
 });
 
 describe("publication exit from an ambiguous deposit", () => {
-  async function ambiguousRun(ctx: Ctx, status: "needs_check" | "deposit_unclear", id = "T1", title = "Premier texte à vérifier") {
+  async function ambiguousRun(ctx: Ctx, status: "needs_check" | "deposit_unclear" | "under_review", id = "T1", title = "Premier texte à vérifier") {
     ctx.depositOutcome = () => ({ status, message: "réponse ambiguë" });
     const run = await launchText(ctx, id, title);
     await finishAgent(ctx, run);
@@ -1699,7 +1699,7 @@ describe("publication exit from an ambiguous deposit", () => {
     { titre: run.title, url: run.url, date_publication: "2026-11-30", contributeur },
   ];
 
-  for (const status of ["needs_check", "deposit_unclear"] as const) {
+  for (const status of ["needs_check", "deposit_unclear", "under_review"] as const) {
     test(status + " published under our own pseudo becomes published and counts as deposited", async () => {
       const ctx = await setup();
       const run = await ambiguousRun(ctx, status);
@@ -1754,6 +1754,26 @@ describe("publication exit from an ambiguous deposit", () => {
     }
   });
 
+  test("a deposit under review published by someone else is a conflict, unpublished it stays under review", async () => {
+    const ctx = await setup();
+    const run = await ambiguousRun(ctx, "under_review");
+    expect(runOf(ctx, run.slug)).toMatchObject({ status: "under_review", depositInFlight: true, siteMessage: "réponse ambiguë" });
+    ctx.published = [{ titre: "Autre", url: "https://www.conspiracywatch.info/autre.html", date_publication: "2026-11-30", contributeur: CONFIG.pseudo }];
+    await ctx.orch.refreshPublished();
+    expect(runOf(ctx, run.slug).status).toBe("under_review");
+    ctx.published = publishedBy(run, "Motokiyo");
+    await ctx.orch.refreshPublished();
+    expect(runOf(ctx, run.slug)).toMatchObject({ status: "conflict", siteMessage: "publié par Motokiyo" });
+  });
+
+  test("a deposit under review cannot take a typed number nor be resent", async () => {
+    const ctx = await setup();
+    const run = await ambiguousRun(ctx, "under_review");
+    await expect(ctx.orch.recordDepotId(run.slug, "d43c2a89")).rejects.toThrow();
+    await expect(ctx.orch.retryDeposit(run.slug)).rejects.toThrow();
+    expect(runOf(ctx, run.slug).status).toBe("under_review");
+  });
+
   test("an ambiguous deposit whose article is not published stays as it is", async () => {
     const ctx = await setup();
     const run = await ambiguousRun(ctx, "deposit_unclear");
@@ -1773,6 +1793,7 @@ describe("abandon", () => {
     "awaiting_human",
     "needs_check",
     "deposit_unclear",
+    "under_review",
     "deposited",
     "published",
   ];

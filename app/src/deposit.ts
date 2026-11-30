@@ -183,6 +183,10 @@ export function mapDepositResponse(
     return { status: "deposited", depotId };
   }
   if (httpStatus === 202) {
+    // ok + controle : le site a accepté le dépôt et le garde pour une relecture humaine, sans numéro à donner.
+    if (body?.ok === true && body?.controle === true) {
+      return { status: "under_review", message: body.message ?? "dépôt mis en relecture humaine par le site" };
+    }
     return { status: "deposit_unclear", message: body?.message ?? siteError(httpStatus, body) };
   }
   if (httpStatus === 409) {

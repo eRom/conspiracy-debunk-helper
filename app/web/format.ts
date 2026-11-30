@@ -16,6 +16,7 @@ export const STATUS_VIEW: Record<RunStatus, { label: string; tone: Tone }> = {
   audit_incomplete: { label: "audit incomplet", tone: "yellow" },
   needs_check: { label: "à vérifier", tone: "yellow" },
   deposit_unclear: { label: "dépôt à clarifier", tone: "yellow" },
+  under_review: { label: "en relecture", tone: "yellow" },
   agent_failed: { label: "agent en échec", tone: "red" },
   audit_failed: { label: "audit KO", tone: "red" },
   deposit_refused: { label: "dépôt refusé", tone: "red" },
@@ -156,6 +157,7 @@ export function detailText(run: RunRecord | undefined): string | null {
     case "deposit_error":
     case "deposit_refused":
     case "deposit_unclear":
+    case "under_review":
     case "needs_check":
     case "conflict":
     case "awaiting_human":

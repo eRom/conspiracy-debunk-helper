@@ -138,6 +138,8 @@ const RELAUNCHABLE: RunStatus[] = ["agent_failed", "audit_failed", "audit_incomp
 const DEPOSIT_RETRYABLE: RunStatus[] = ["deposit_error", "awaiting_human", "deposit_refused", "deposit_unclear"];
 // Dépôt peut-être parti, numéro inconnu : seuls états où l'on peut saisir le numéro à la main.
 const MAYBE_DEPOSITED: RunStatus[] = ["needs_check", "deposit_unclear"];
+// États dont seule la publication de l'article tranche l'issue : ambigus, ou acceptés par le site pour relecture humaine.
+const SETTLED_BY_PUBLICATION: RunStatus[] = [...MAYBE_DEPOSITED, "under_review"];
 // Rien n'a pu atteindre le site depuis ces états : le dossier et les traces peuvent être effacés.
 const ABANDONABLE: RunStatus[] = ["agent_failed", "audit_failed", "audit_incomplete", "deposit_error", "deposit_refused", "conflict"];
 const MAX_EVENTS_PER_RUN = 1000;
@@ -774,7 +776,7 @@ export class Orchestrator {
     await this.saveQueueState();
 
     // Une réponse ambiguë ou un 202 laissent peut-être partir le dépôt : le drapeau reste levé, un nouvel essai le saura.
-    const maybePosted = outcome.status === "needs_check" || outcome.status === "deposit_unclear";
+    const maybePosted = outcome.status === "needs_check" || outcome.status === "deposit_unclear" || outcome.status === "under_review";
     const done = await this.mutate(slug, ["depositing", "awaiting_human"], (r) => ({
       ...setStatus(r, outcome.status, outcome.message, this.deps.now()),
       depositInFlight: maybePosted,
@@ -1058,7 +1060,7 @@ export class Orchestrator {
     if (!publisher) return;
     const mine = publisher.toLowerCase() === CONFIG.pseudo.toLowerCase();
     const note = mine ? "publié sous " + CONFIG.pseudo + " : le dépôt a bien eu lieu" : "publié par " + publisher;
-    const done = await this.mutate(run.slug, MAYBE_DEPOSITED, (r) => ({
+    const done = await this.mutate(run.slug, SETTLED_BY_PUBLICATION, (r) => ({
       ...setStatus(r, mine ? "published" : "conflict", note, this.deps.now()),
       depositInFlight: false,
       siteMessage: mine ? undefined : note,
@@ -1081,7 +1083,7 @@ export class Orchestrator {
       for (const run of [...this.runs.values()]) {
         if (run.status === "deposited" && run.depotId && isRealDepotId(run.depotId) && this.publishedUrls.has(run.url)) {
           await this.mutate(run.slug, ["deposited"], (r) => setStatus(r, "published", undefined, this.deps.now()));
-        } else if (MAYBE_DEPOSITED.includes(run.status) && !this.depositingNow.has(run.slug) && this.publishedUrls.has(run.url)) {
+        } else if (SETTLED_BY_PUBLICATION.includes(run.status) && !this.depositingNow.has(run.slug) && this.publishedUrls.has(run.url)) {
           await this.settleByPublication(run);
         }
       }

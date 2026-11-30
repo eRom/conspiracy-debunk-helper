@@ -1,4 +1,4 @@
-# Conspiracy Debunk
+# Conspiracy Debunk (Helper)
 
 Contributions au programme « Participer » de [conspiracydebunk.info](https://conspiracydebunk.info/participer/) : des agents IA vérifient les textes de Conspiracy Watch selon le protocole du site, puis la vérification est déposée sur le site.
 

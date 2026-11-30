@@ -107,7 +107,7 @@ export function renderHeader(state: ViewState): string {
   const site = snap ? siteCounters(snap.site) : null;
   const mine = snap ? mineCounters(snap.mine) : "";
   return (
-    '<h1 class="title">Conspiracy Debunk</h1><div class="counters">' +
+    '<h1 class="title">Conspiracy Debunk (Helper)</h1><div class="counters">' +
     (site ? "<span>" + esc(site) + "</span>" : "") +
     (mine ? "<span>" + esc(mine) + "</span>" : "") +
     "</div>"

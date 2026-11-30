@@ -8,9 +8,19 @@ Contributions au programme « Participer » de [conspiracydebunk.info](https://c
 
 - `PROTOCOLE.md` : le protocole de vérification du site, en 10 points.
 - `skills/conspiracy-debunk/` : la skill d'agent (déroulé de la vérification, modèle de notes, script d'audit).
-- `DEPOT.template.md` : le modèle du suivi des textes. Le registre `DEPOT.md` (dossier, date, numéro de dépôt, état `todo` / `in-progress` / `done`) reste local, non versionné : Debunk Desk ou la skill le crée depuis ce modèle au premier lancement.
+- `DEPOT.template.md` : le modèle du registre `DEPOT.md` (dossier, date, numéro de dépôt, état `todo` / `in-progress` / `done`), qui reste local (voir [Fichiers locaux](#fichiers-locaux)).
 - `articles/<slug>/` : un dossier par texte (`MISSION.md`, `NOTES.md`, `VERIFICATION.md`), non versionné.
 - `app/` : Debunk Desk, le poste local qui enchaîne tirage, vérification, audit et dépôt.
+
+### Fichiers locaux
+
+Propres à chaque poste, ces fichiers sont listés dans `.gitignore` et n'apparaissent pas dans un clone :
+
+- `DEPOT.md` : le registre des textes traités. Absent d'un clone neuf, il est créé depuis `DEPOT.template.md` au premier lancement de Debunk Desk ou de la skill. Un registre existant n'est jamais écrasé.
+- `articles/<slug>/` : les dossiers de vérification.
+- `app/config.yml` : les réglages du poste, à créer depuis `app/config.example.yml` (voir [Debunk Desk](#debunk-desk)).
+- `app/data/` : l'état de Debunk Desk (runs, journaux, jetons de tirage).
+- `.claude/skills/` et `.agents/skills/` : les liens vers la skill (voir [Installer la skill](#installer-la-skill)).
 
 ## Pré-requis
 

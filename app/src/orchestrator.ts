@@ -94,6 +94,8 @@ export type OrchestratorDeps = {
   queueStatePath?: string;
   // Textes abandonnés, jamais retirés au tirage ; par défaut `abandoned.json` à côté de runsDir.
   abandonedPath?: string;
+  // Agents des articles traités hors app (dossier -> id de préréglage ou nom libre) ; par défaut `attributions.json` à côté de runsDir.
+  attributionsPath?: string;
   // Les valeurs par défaut viennent de CONFIG (gelé, jamais modifié) ; les tests les surchargent ici.
   settings?: OrchestratorSettings;
 };
@@ -186,6 +188,8 @@ export class Orchestrator {
   private abandoning = new Set<string>();
   // Ids des textes abandonnés : exclus du tirage pour toujours (persistés dans abandoned.json).
   private abandoned = new Set<string>();
+  // Agent déclaré à la main pour un dossier sans run (clé : dossier sans slash final).
+  private attributions = new Map<string, string>();
   private auditing = new Set<string>();
   private depositingNow = new Set<string>();
   private notBefore = new Map<string, number>();
@@ -574,6 +578,30 @@ export class Orchestrator {
       }
     } catch (e) {
       this.log("queue state ignored: " + errorMessage(e));
+    }
+  }
+
+  private get attributionsPath(): string {
+    return this.deps.attributionsPath ?? join(dirname(this.deps.runsDir), "attributions.json");
+  }
+
+  /** Lit { "agents": { "articles/<slug>/": "Opus" } } ; un fichier absent ou illisible laisse « inconnu ». */
+  private async loadAttributions(): Promise<void> {
+    let raw: string;
+    try {
+      raw = await readFile(this.attributionsPath, "utf8");
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") this.log("attributions unreadable: " + errorMessage(e));
+      return;
+    }
+    try {
+      const agents = (JSON.parse(raw) as { agents?: unknown }).agents;
+      const entries = agents && typeof agents === "object" ? Object.entries(agents as Record<string, unknown>) : [];
+      this.attributions = new Map(
+        entries.filter((e): e is [string, string] => typeof e[1] === "string" && e[1] !== "").map(([folder, agent]) => [trimSlash(folder), agent]),
+      );
+    } catch (e) {
+      this.log("attributions ignored: " + errorMessage(e));
     }
   }
 
@@ -994,6 +1022,7 @@ export class Orchestrator {
     );
     await this.loadQueueState();
     await this.loadAbandoned();
+    await this.loadAttributions();
     await this.refreshDepot();
     const now = this.deps.now();
     for (const run of [...this.runs.values()]) {
@@ -1108,7 +1137,7 @@ export class Orchestrator {
         depotId: row.depotId,
         depotStatus: row.status,
         ...(url !== undefined ? { url } : {}),
-        agentLabel: run ? (AGENT_PRESETS[run.agentId]?.label ?? run.agentId) : "inconnu",
+        agentLabel: agentLabelOf(run?.agentId ?? this.attributions.get(trimSlash(row.folder))),
         published,
         ...(run ? { run } : {}),
       };
@@ -1214,4 +1243,10 @@ export class Orchestrator {
       console.error("emit failed: " + errorMessage(e));
     }
   }
+}
+
+/** Étiquette affichée d'un agent : celle du préréglage, sinon la valeur telle quelle, « inconnu » à défaut. */
+function agentLabelOf(agent: string | undefined): string {
+  if (agent === undefined) return "inconnu";
+  return AGENT_PRESETS[agent]?.label ?? agent;
 }

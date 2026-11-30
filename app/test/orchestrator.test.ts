@@ -446,6 +446,39 @@ describe("orchestrator", () => {
     expect(snap.site).toEqual({ total: 1381, deposes: 58, restants: 1323 });
   });
 
+  test("historical rows take their agent from attributions.json, ignoring malformed entries", async () => {
+    const ctx = await setup();
+    await writeFile(
+      join(ctx.root, "attributions.json"),
+      JSON.stringify({
+        agents: {
+          "articles/boston-les-theories-conspirationnistes-fleurissent/": "Opus",
+          "articles/la-pensee-a-lere-du-ragot-planetaire": "agy",
+          "articles/alex-jones-et-la-guerre-civile-l-echec-d-une-prophetie/": 42,
+          "articles/venezuela-l-opposant-henrique-capriles-cible-de-la-theorie-du-complot/": AGENT,
+        },
+      }),
+    );
+    const fresh = restart(ctx);
+    await fresh.reconcile();
+    const label = (slug: string) => fresh.snapshot().rows.find((r) => r.folder === "articles/" + slug + "/")?.agentLabel;
+    expect(label("boston-les-theories-conspirationnistes-fleurissent")).toBe("Opus");
+    // clé sans slash final : même dossier
+    expect(label("la-pensee-a-lere-du-ragot-planetaire")).toBe("agy");
+    // un id de préréglage donne son étiquette
+    expect(label("venezuela-l-opposant-henrique-capriles-cible-de-la-theorie-du-complot")).toBe(AGENT_PRESETS[AGENT].label);
+    expect(label("alex-jones-et-la-guerre-civile-l-echec-d-une-prophetie")).toBe("inconnu");
+    expect(label("conspire-theme-de-l-edition-2008-du-festival-transmediale-de-berlin")).toBe("inconnu");
+  });
+
+  test("an unreadable attributions.json leaves every historical row unknown", async () => {
+    const ctx = await setup();
+    await writeFile(join(ctx.root, "attributions.json"), "{ pas du json");
+    const fresh = restart(ctx);
+    await fresh.reconcile();
+    expect(fresh.snapshot().rows.every((r) => r.agentLabel === "inconnu")).toBe(true);
+  });
+
   test("verificationPath knows runs and historical rows only", async () => {
     const ctx = await setup();
     const slug = "la-pensee-a-lere-du-ragot-planetaire";

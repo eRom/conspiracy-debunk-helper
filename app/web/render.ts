@@ -241,7 +241,7 @@ function followRow(row: DeskRow, agents: DeskSnapshot["agents"]): string {
     '<span class="cell-title">' + esc(row.title) + "</span>" +
     '<span class="cell-link">' + watch + "</span>" +
     '<span class="cell-link">' + debunk + "</span>" +
-    '<span class="cell-agent' + (row.run ? "" : " is-unknown") + '">' + esc(rowAgent(row, agents)) + "</span>" +
+    '<span class="cell-agent' + (row.run || row.agentLabel !== "inconnu" ? "" : " is-unknown") + '">' + esc(rowAgent(row, agents)) + "</span>" +
     '<span class="cell-date">' + esc(row.date) + "</span>" +
     '<span class="cell-id">' + esc(id) + "</span>" +
     '<span class="cell-state tone-' + state.tone + '">' + esc(state.label) + "</span>" +

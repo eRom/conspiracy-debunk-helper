@@ -218,6 +218,13 @@ describe("follow-up list", () => {
     expect(html).not.toContain("Relancer");
   });
 
+  test("a historical row with a declared agent shows it like a run, without the unknown style", () => {
+    const html = renderFollow(state({ snapshot: snapshot({ rows: [row({ depotStatus: "done", depotId: "d43c2a89", agentLabel: "agy" })] }) }));
+    expect(html).toContain('<span class="cell-agent">agy</span>');
+    const unknown = renderFollow(state({ snapshot: snapshot({ rows: [row({ depotStatus: "done", depotId: "d43c2a89" })] }) }));
+    expect(unknown).toContain('<span class="cell-agent is-unknown">inconnu</span>');
+  });
+
   test("a historical row shows the Conspiracy Watch link from its row url, and only for web urls", () => {
     const link = 'aria-label="Ouvrir sur Conspiracy Watch"';
     const withUrl = renderFollow(state({ snapshot: snapshot({ rows: [row({ depotStatus: "done", depotId: "d43c2a89", url: "https://www.conspiracywatch.info/x.html" })] }) }));

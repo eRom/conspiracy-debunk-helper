@@ -8,7 +8,7 @@ Contributions au programme « Participer » de [conspiracydebunk.info](https://c
 
 - `PROTOCOLE.md` : le protocole de vérification du site, en 10 points.
 - `skills/conspiracy-debunk/` : la skill d'agent (déroulé de la vérification, modèle de notes, script d'audit).
-- `DEPOT.md` : le suivi des textes (dossier, date, numéro de dépôt, état `todo` / `in-progress` / `done`).
+- `DEPOT.template.md` : le modèle du suivi des textes. Le registre `DEPOT.md` (dossier, date, numéro de dépôt, état `todo` / `in-progress` / `done`) reste local, non versionné : Debunk Desk ou la skill le crée depuis ce modèle au premier lancement.
 - `articles/<slug>/` : un dossier par texte (`MISSION.md`, `NOTES.md`, `VERIFICATION.md`), non versionné.
 - `app/` : Debunk Desk, le poste local qui enchaîne tirage, vérification, audit et dépôt.
 
@@ -61,7 +61,7 @@ Pour la skill seule, sans le reste du dépôt :
 npx skills add eRom/conspiracy-debunk-helper --skill conspiracy-debunk -a claude-code antigravity
 ```
 
-Installée seule, la skill attend à la racine du projet où travaille l'agent : `PROTOCOLE.md`, `DEPOT.md` et un dossier `articles/`.
+Installée seule, la skill attend à la racine du projet où travaille l'agent : `PROTOCOLE.md` et un dossier `articles/`. Elle crée `DEPOT.md` si besoin.
 
 ## Debunk Desk
 

@@ -9,6 +9,8 @@ __pycache__/
 # État local de l'app (runs, journaux, jetons de tirage) et réglages du poste
 app/data/
 app/config.yml
+# Registre des articles traités : créé depuis DEPOT.template.md au premier lancement
+DEPOT.md
 
 # Réglages locaux Claude Code
 _memory_/

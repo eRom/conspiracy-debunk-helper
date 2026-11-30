@@ -1,4 +1,5 @@
-import { readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { copyFile, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 /**
@@ -139,8 +140,25 @@ export function formatDate(d: Date): string {
 }
 
 const depotPath = (root: string) => join(root, "DEPOT.md");
+const templatePath = (root: string) => join(root, "DEPOT.template.md");
 
-export function readDepot(root: string): Promise<string> {
+const errorCode = (error: unknown) => (error as NodeJS.ErrnoException).code;
+
+/**
+ * Lit DEPOT.md. Le registre n'est pas versionné : sur un clone neuf il est créé depuis
+ * DEPOT.template.md, sans jamais écraser un fichier apparu entre-temps (COPYFILE_EXCL).
+ */
+export async function readDepot(root: string): Promise<string> {
+  try {
+    return await readFile(depotPath(root), "utf8");
+  } catch (error) {
+    if (errorCode(error) !== "ENOENT") throw error;
+  }
+  try {
+    await copyFile(templatePath(root), depotPath(root), constants.COPYFILE_EXCL);
+  } catch (error) {
+    if (errorCode(error) !== "EEXIST") throw error;
+  }
   return readFile(depotPath(root), "utf8");
 }
 
@@ -150,7 +168,7 @@ export function readDepot(root: string): Promise<string> {
  */
 export async function updateDepot(root: string, mutate: (md: string) => string): Promise<void> {
   const target = depotPath(root);
-  const next = mutate(await readFile(target, "utf8"));
+  const next = mutate(await readDepot(root));
   const tmp = join(root, `.DEPOT.md.${process.pid}.${crypto.randomUUID()}.tmp`);
   try {
     await writeFile(tmp, next, "utf8");

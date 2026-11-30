@@ -14,7 +14,15 @@ Workflow de verification factuelle autonome et isolee d'un article de Conspiracy
 
 ## 1. Prerequis et selection de l'article
 
-1. Lire `PROTOCOLE.md` a la racine du projet avant toute autre action.
+1. Lire `PROTOCOLE.md` a la racine du projet avant toute autre action. Si `DEPOT.md` est absent a la racine (clone neuf, registre non versionne), le creer en copiant `DEPOT.template.md` ; a defaut de modele, le creer avec ce tableau vide :
+
+   ```markdown
+   # Articles vérifiés et publiés sur Conspiracy Debunk
+
+   | titre  | dossier | date | depot_id | status |
+   | ------ | ------- | ---- | -------- | ------ |
+   ```
+
 2. Determiner le dossier cible `<dossier>` :
    - Si l'utilisateur designe un dossier ou un `MISSION.md`, utiliser celui-ci.
    - Sinon, lire `DEPOT.md` et selectionner la premiere ligne dont la colonne `status` vaut exactement `todo` (ignorer `done` et `in-progress`).

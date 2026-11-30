@@ -14,6 +14,8 @@ import {
 } from "../src/depot";
 
 const fixturePath = join(import.meta.dir, "fixtures", "DEPOT.md");
+// Le modèle réellement versionné à la racine du dépôt, celui qu'un clone neuf reçoit.
+const templatePath = join(import.meta.dir, "..", "..", "DEPOT.template.md");
 
 describe("depot (pure functions)", () => {
   let md = "";
@@ -150,6 +152,11 @@ describe("depot (files)", () => {
     expect(await readDepot(root)).toBe(await readFile(fixturePath, "utf8"));
   });
 
+  test("readDepot never overwrites an existing DEPOT.md with the template", async () => {
+    await copyFile(templatePath, join(root, "DEPOT.template.md"));
+    expect(await readDepot(root)).toBe(await readFile(fixturePath, "utf8"));
+  });
+
   test("updateDepot is atomic", async () => {
     await updateDepot(root, (md) => setDepotId(md, "articles/boston-les-theories-conspirationnistes-fleurissent/", "deadbeef"));
     expect(await readdir(root)).toEqual(["DEPOT.md"]);
@@ -169,5 +176,33 @@ describe("depot (files)", () => {
     await expect(updateDepot(root, () => { throw new Error("boom"); })).rejects.toThrow("boom");
     expect(await readDepot(root)).toBe(original);
     expect(await readdir(root)).toEqual(["DEPOT.md"]);
+  });
+});
+
+describe("depot (fresh clone)", () => {
+  let root = "";
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), "depot-fresh-"));
+    await copyFile(templatePath, join(root, "DEPOT.template.md"));
+  });
+  afterEach(async () => {
+    await Bun.spawn(["/usr/bin/trash", root]).exited;
+  });
+
+  test("readDepot creates DEPOT.md from DEPOT.template.md when it is missing", async () => {
+    const md = await readDepot(root);
+    expect(md).toBe(await readFile(templatePath, "utf8"));
+    expect(await readFile(join(root, "DEPOT.md"), "utf8")).toBe(md);
+    expect(parseDepot(md)).toEqual([]);
+  });
+
+  test("the first launch on a fresh clone lands its row in the empty table", async () => {
+    const folder = "articles/premier-article/";
+    await updateDepot(root, (md) =>
+      appendDepotRow(md, { title: "Premier article", folder, date: "30-11-2026", depotId: "NA", status: "todo" }),
+    );
+    expect(parseDepot(await readDepot(root))).toEqual([
+      { title: "Premier article", folder, date: "30-11-2026", depotId: "NA", status: "todo" },
+    ]);
   });
 });

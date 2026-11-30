@@ -45,6 +45,34 @@ describe("parseAuditOutput", () => {
   });
 });
 
+describe("quoteCheckRetryable by cause of the unreadable page", () => {
+  const unreadable = (cause: string) =>
+    parseAuditOutput(0, HEAD + `[AVERTISSEMENT] Impossible de recuperer https://www.conspiracywatch.info/x.html (${cause}) ; verification verbatim ignoree.\nOK : conformite validee.\n`);
+
+  test.each(["HTTP Error 404: Not Found", "HTTP Error 410: Gone", "HTTP Error 403: Forbidden"])(
+    "a definitive client error (%s) is not worth replaying",
+    (cause) => {
+      const r = unreadable(cause);
+      expect(r.quoteCheckSkipped).toBe(true);
+      expect(r.quoteCheckRetryable).toBe(false);
+    },
+  );
+
+  test.each([
+    "HTTP Error 429: Too Many Requests",
+    "HTTP Error 408: Request Timeout",
+    "HTTP Error 503: Service Unavailable",
+    "HTTP Error 500: Internal Server Error",
+    "timed out",
+    "<urlopen error [Errno 8] nodename nor servname provided, or not known>",
+    "<urlopen error [Errno 54] Connection reset by peer>",
+  ])("a passing failure (%s) is replayed", (cause) => {
+    const r = unreadable(cause);
+    expect(r.quoteCheckSkipped).toBe(true);
+    expect(r.quoteCheckRetryable).toBe(true);
+  });
+});
+
 describe("auditVerdict", () => {
   test("green output with a done row is green", () => {
     expect(auditVerdict(parseAuditOutput(0, HEAD + "OK : conformite validee.\n"), "done")).toBe("green");

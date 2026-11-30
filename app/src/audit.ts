@@ -12,8 +12,17 @@ export type AuditResult = {
 
 // Avertissements de audit_verification.py (l. 193, 198, 261) qui signalent un contrôle des citations non fait.
 const QUOTE_CHECK_SKIPPED = /verification verbatim ignoree|aucun extrait entre «/;
-// Seul l'échec de lecture de la page (l. 198) est passager ; un item sans citation ou une adresse absente de MISSION.md ne changent pas d'un audit à l'autre.
-const QUOTE_CHECK_RETRYABLE = /Impossible de recuperer [\s\S]*?verification verbatim ignoree/;
+// Seul l'échec de lecture de la page (l. 198) peut être passager ; un item sans citation ou une adresse absente de MISSION.md ne changent pas d'un audit à l'autre.
+const PAGE_UNREADABLE = /Impossible de recuperer [\s\S]*?verification verbatim ignoree/;
+// Réponse HTTP 4xx définitive (404, 410, 403…) : la page ne reviendra pas d'elle-même. 408 (délai dépassé) et 429 (trop de requêtes) restent passagers.
+const PAGE_GONE = /Impossible de recuperer \S+ \(HTTP Error (4\d\d)\b/;
+
+/** Vrai quand la lecture de la page a échoué pour une raison passagère (5xx, 408, 429, réseau, délai), donc qu'un nouvel audit peut aboutir. */
+function isQuoteCheckRetryable(output: string): boolean {
+  if (!PAGE_UNREADABLE.test(output)) return false;
+  const status = PAGE_GONE.exec(output)?.[1];
+  return status === undefined || status === "408" || status === "429";
+}
 
 /** Lit la sortie du script d'audit (lignes [AVERTISSEMENT] et [ERREUR], l. 293-306 du script). */
 export function parseAuditOutput(exitCode: number, output: string): AuditResult {
@@ -30,7 +39,7 @@ export function parseAuditOutput(exitCode: number, output: string): AuditResult 
     errors,
     warnings,
     quoteCheckSkipped: QUOTE_CHECK_SKIPPED.test(output),
-    quoteCheckRetryable: QUOTE_CHECK_RETRYABLE.test(output),
+    quoteCheckRetryable: isQuoteCheckRetryable(output),
   };
 }
 

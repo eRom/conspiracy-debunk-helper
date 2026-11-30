@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { buildAgentCommand, buildPrompt } from "../src/agents.ts";
-import type { AuditResult } from "../src/audit.ts";
+import { parseAuditOutput, type AuditResult } from "../src/audit.ts";
 import { AGENT_PRESETS, CONFIG } from "../src/config.ts";
 import type { DepositOutcome } from "../src/deposit.ts";
 import { InvalidInputError, InvalidStateError, LaunchError, Orchestrator, UnknownRunError, type DeskEvent, type DeskRow } from "../src/orchestrator.ts";
@@ -36,6 +36,11 @@ const noQuote: AuditResult = {
   quoteCheckSkipped: true,
   quoteCheckRetryable: false,
 };
+// Page de l'article en 404 : définitif, produit par le vrai analyseur de sortie pour tester ensemble la règle et l'orchestrateur.
+const pageGone: AuditResult = parseAuditOutput(
+  0,
+  "[AVERTISSEMENT] Impossible de recuperer https://www.conspiracywatch.info/x.html (HTTP Error 404: Not Found) ; verification verbatim ignoree.\nOK : conformite validee.\n",
+);
 const failed: AuditResult = { exitCode: 1, output: "[ERREUR] tiret cadratin", errors: ["tiret cadratin"], warnings: [], quoteCheckSkipped: false };
 
 function drawResponse(id: string, title: string) {
@@ -1173,6 +1178,22 @@ describe("final wave: deposit gate (I2, I3)", () => {
     expect(waiting.status).toBe("audit_incomplete");
     expect(waiting.nextAuditAt).toBeUndefined();
     expect(waiting.lastAudit?.warnings).toEqual(["Item 6 : aucun extrait entre « ... » sur la premiere ligne."]);
+    ctx.clock = t0 + 60 * MINUTE;
+    await ctx.orch.tick();
+    expect(ctx.audits).toHaveLength(1);
+    expect(ctx.deposits).toHaveLength(0);
+  });
+
+  test("an article page answering 404 waits for the human at once, without replaying the audit", async () => {
+    const ctx = await setup({ auditRetries: 3, auditRetryDelayMs: 10 * MINUTE });
+    ctx.auditResults.push(pageGone, pageGone);
+    const run = await launchText(ctx, "T1", "Premier texte à vérifier");
+    await finishAgent(ctx, run);
+    const t0 = ctx.clock;
+    await ctx.orch.tick();
+    const waiting = runOf(ctx, run.slug);
+    expect(waiting.status).toBe("audit_incomplete");
+    expect(waiting.nextAuditAt).toBeUndefined();
     ctx.clock = t0 + 60 * MINUTE;
     await ctx.orch.tick();
     expect(ctx.audits).toHaveLength(1);

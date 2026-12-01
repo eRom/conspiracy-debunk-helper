@@ -109,6 +109,8 @@ export const CONFIG = Object.freeze({
   auditRetries: 3,
   auditRetryDelayMs: 600_000,
   publishedRefreshMs: 600_000,
+  // Dépôts acceptés par jour calendaire (heure de Paris) : au-delà, le site répond 429 « Revenez demain » (constaté le 30/11/2026).
+  dailyDepositLimit: 50,
   tickMs: 5_000,
   // Délai maximal d'une requête vers le site : le démarrage et le tirage ne doivent jamais rester suspendus.
   siteTimeoutMs: 10_000,

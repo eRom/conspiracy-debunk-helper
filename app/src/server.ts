@@ -209,6 +209,7 @@ export function createServer(
           try {
             return json({ draw: await orch.draw() });
           } catch (e) {
+            if (e instanceof LaunchError) return errorResponse(e);
             return fail(502, errorMessage(e));
           }
         }

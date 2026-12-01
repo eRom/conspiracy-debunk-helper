@@ -49,6 +49,18 @@ function row(extra: Partial<DeskRow> = {}): DeskRow {
   return { title: "Demo", folder: "articles/demo/", date: "29-11-2026", depotId: "NA", depotStatus: "todo", agentLabel: "inconnu", published: false, ...extra };
 }
 
+describe("daily quota", () => {
+  test("a full quota disables the draw button and says when it comes back", () => {
+    const html = renderDraw(state({ snapshot: snapshot({ quota: { used: 50, limit: 50 } }) }));
+    expect(html).toMatch(/data-action="draw"[^>]*disabled/);
+    expect(html).toContain("Quota du jour atteint (50/50 dépôts) : reprise demain.");
+  });
+
+  test("the header shows the day's count", () => {
+    expect(renderHeader(state({ snapshot: snapshot({ quota: { used: 47, limit: 50 } }) }))).toMatch(/aujourd(?:'|&#39;|&#x27;)hui : 47\/50/);
+  });
+});
+
 function snapshot(extra: Partial<DeskSnapshot> = {}): DeskSnapshot {
   return {
     site: { total: 1400, deposes: 58, restants: 1323 },
@@ -57,6 +69,7 @@ function snapshot(extra: Partial<DeskSnapshot> = {}): DeskSnapshot {
     running: [],
     rows: [],
     queuePaused: false,
+    quota: { used: 0, limit: 50 },
     agents: AGENTS,
     ...extra,
   };

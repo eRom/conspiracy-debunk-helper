@@ -13,6 +13,7 @@ const snapshot: DeskSnapshot = {
   running: [],
   rows: [{ title: "Un titre", folder: "articles/un-titre/", date: "29-11-2026", depotId: "NA", depotStatus: "todo", agentLabel: "x", published: false }],
   queuePaused: false,
+  quota: { used: 0, limit: 50 },
   agents: [],
 };
 

@@ -10,6 +10,7 @@ import {
   formatDuration,
   lastStep,
   mineCounters,
+  quotaCounter,
   readableEvents,
   rowActions,
   rowAgent,
@@ -106,10 +107,12 @@ export function renderHeader(state: ViewState): string {
   const snap = state.snapshot;
   const site = snap ? siteCounters(snap.site) : null;
   const mine = snap ? mineCounters(snap.mine) : "";
+  const quota = snap ? quotaCounter(snap.quota) : "";
   return (
     '<h1 class="title">Conspiracy Debunk (Helper)</h1><div class="counters">' +
     (site ? "<span>" + esc(site) + "</span>" : "") +
     (mine ? "<span>" + esc(mine) + "</span>" : "") +
+    (quota ? "<span>" + esc(quota) + "</span>" : "") +
     "</div>"
   );
 }
@@ -138,6 +141,7 @@ export function renderDraw(state: ViewState): string {
   if (!snap) return '<p class="hint">Chargement…</p>';
   const draw = snap.draw;
   const error = state.drawError ? '<p class="draw-error" role="alert">' + esc(state.drawError) + "</p>" : "";
+  const quotaFull = snap.quota.used >= snap.quota.limit;
 
   if (draw && "finished" in draw) {
     return '<p class="draw-finished">Tous les textes ont reçu une vérification.</p>' + error;
@@ -145,8 +149,12 @@ export function renderDraw(state: ViewState): string {
   if (!draw) {
     return (
       '<div class="draw-row">' +
-      button({ label: "Tirer un article", action: "draw", variant: "primary", disabled: state.drawing }) +
-      '<span class="hint">Un texte de Conspiracy Watch qui n\'a pas encore reçu de vérification.</span></div>' + error
+      button({ label: "Tirer un article", action: "draw", variant: "primary", disabled: state.drawing || quotaFull }) +
+      '<span class="hint">' +
+      (quotaFull
+        ? esc("Quota du jour atteint (" + snap.quota.used + "/" + snap.quota.limit + " dépôts) : reprise demain.")
+        : "Un texte de Conspiracy Watch qui n'a pas encore reçu de vérification.") +
+      "</span></div>" + error
     );
   }
   const link = isWebUrl(draw.url)
@@ -159,10 +167,10 @@ export function renderDraw(state: ViewState): string {
     .join("");
   return (
     '<div class="draw-row">' +
-    button({ label: "Un autre", action: "draw", disabled: state.drawing }) +
+    button({ label: "Un autre", action: "draw", disabled: state.drawing || quotaFull }) +
     '<div class="draw-text"><div class="draw-title">' + esc(draw.titre) + link + '</div><div class="draw-meta">' + esc(drawMeta(draw)) + "</div></div>" +
     '<div class="draw-agent"><span class="caption">Agent</span><div class="seg" role="group" aria-label="Agent">' + segments + "</div></div>" +
-    button({ label: "Lancer", action: "launch", variant: "primary", disabled: state.launching, data: { text: draw.id } }) +
+    button({ label: "Lancer", action: "launch", variant: "primary", disabled: state.launching || quotaFull, data: { text: draw.id } }) +
     "</div>" + error
   );
 }

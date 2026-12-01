@@ -57,6 +57,8 @@ export type DeskSnapshot = {
   running: Array<{ run: RunRecord; lastEvent?: ProgressEvent }>;
   rows: DeskRow[];
   queuePaused: boolean;
+  // Dépôts du jour (heure de Paris) plus runs qui en consommeront un : à la limite, plus de tirage ni de lancement.
+  quota: { used: number; limit: number };
   agents: AgentPreset[];
 };
 
@@ -67,6 +69,7 @@ export type DeskEvent =
 export type OrchestratorSettings = {
   auditRetries?: number;
   auditRetryDelayMs?: number;
+  dailyDepositLimit?: number;
 };
 
 export type OrchestratorDeps = {
@@ -142,6 +145,11 @@ const MAYBE_DEPOSITED: RunStatus[] = ["needs_check", "deposit_unclear"];
 const SETTLED_BY_PUBLICATION: RunStatus[] = [...MAYBE_DEPOSITED, "under_review"];
 // Rien n'a pu atteindre le site depuis ces états : le dossier et les traces peuvent être effacés.
 const ABANDONABLE: RunStatus[] = ["agent_failed", "audit_failed", "audit_incomplete", "deposit_error", "deposit_refused", "conflict"];
+// Un POST accepté (ou peut-être accepté) par le site : le run a consommé un dépôt du quota, au moment de ce statut.
+const QUOTA_CONSUMING: RunStatus[] = ["deposited", "under_review", "deposit_unclear", "needs_check", "published"];
+// Runs qui consommeront un dépôt s'ils vont au bout : ils réservent leur place dans le quota.
+const QUOTA_RESERVING: RunStatus[] = [...ACTIVE_STATUSES, "deposit_error", "deposit_refused"];
+const PARIS_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris", year: "numeric", month: "2-digit", day: "2-digit" });
 const MAX_EVENTS_PER_RUN = 1000;
 const LOG_TAIL_LINES = 20;
 const LOG_TAIL_BYTES = 65_536;
@@ -217,6 +225,26 @@ export class Orchestrator {
 
   constructor(private readonly deps: OrchestratorDeps) {}
 
+  private get dailyDepositLimit() {
+    return this.deps.settings?.dailyDepositLimit ?? CONFIG.dailyDepositLimit;
+  }
+
+  /** Quota du jour : runs passés par un statut de dépôt accepté aujourd'hui (Paris), plus runs encore en route vers un dépôt. */
+  private dailyQuota(): { used: number; limit: number } {
+    const today = PARIS_DAY.format(this.deps.now());
+    let used = 0;
+    for (const run of this.runs.values()) {
+      const consumedAt = run.history.find((h) => QUOTA_CONSUMING.includes(h.status))?.at;
+      if (consumedAt !== undefined ? PARIS_DAY.format(consumedAt) === today : QUOTA_RESERVING.includes(run.status)) used++;
+    }
+    return { used, limit: this.dailyDepositLimit };
+  }
+
+  private assertQuotaLeft(): void {
+    const { used, limit } = this.dailyQuota();
+    if (used >= limit) throw new LaunchError("quota du jour atteint (" + used + "/" + limit + " dépôts), reprise demain");
+  }
+
   private get auditRetries() {
     return this.deps.settings?.auditRetries ?? CONFIG.auditRetries;
   }
@@ -237,6 +265,7 @@ export class Orchestrator {
   // ---------------------------------------------------------------- tirage
 
   async draw(): Promise<DrawnText | { finished: true }> {
+    this.assertQuotaLeft();
     const exclude = [...new Set([...[...this.runs.values()].map((r) => r.textId), ...this.drawn.keys(), ...this.abandoned])];
     const result = await drawText(exclude, this.deps.fetchImpl, this.deps.now);
     this.log("finished" in result ? "draw finished" : "draw text=" + result.id);
@@ -252,6 +281,7 @@ export class Orchestrator {
   async launch(textId: string, agentId: string): Promise<RunRecord> {
     const text = this.drawn.get(textId);
     if (!text) throw new LaunchError("ce texte n'a pas été tiré dans cette session");
+    this.assertQuotaLeft();
     const preset = AGENT_PRESETS[agentId];
     if (!preset) throw new LaunchError("agent inconnu : " + agentId);
     const slug = slugify(text.titre);
@@ -1161,6 +1191,7 @@ export class Orchestrator {
       running,
       rows,
       queuePaused: this.paused,
+      quota: this.dailyQuota(),
       agents: Object.values(AGENT_PRESETS),
     };
   }

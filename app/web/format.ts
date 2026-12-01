@@ -43,6 +43,11 @@ export function mineCounters(mine: DeskSnapshot["mine"]): string {
   return "toi : " + countLabel(mine.deposited, "déposé", "déposés") + ", " + countLabel(mine.published, "publié", "publiés");
 }
 
+/** « aujourd'hui : 47/50 » : dépôts du jour et runs en route, sur la limite quotidienne du site. */
+export function quotaCounter(quota: DeskSnapshot["quota"]): string {
+  return "aujourd'hui : " + quota.used + "/" + quota.limit;
+}
+
 export const isRealDepotId = (id: string) => id.trim() !== "" && id.trim().toUpperCase() !== "NA";
 
 export function slugOfFolder(folder: string): string | null {

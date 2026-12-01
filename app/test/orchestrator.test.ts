@@ -55,7 +55,7 @@ type Launched = { cmd: string[]; logPath: string; exitPath: string; cwd: string 
 type Deps = ConstructorParameters<typeof Orchestrator>[0];
 
 /** Orchestrateur câblé sur des dépendances factices et un dossier temporaire (copie de la fixture DEPOT.md). */
-async function setup(settings?: { auditRetries?: number; auditRetryDelayMs?: number }) {
+async function setup(settings?: { auditRetries?: number; auditRetryDelayMs?: number; dailyDepositLimit?: number }) {
   const root = await mkdtemp(join(tmpdir(), "desk-orch-"));
   const runsDir = join(root, "runs");
   await copyFile(join(FIXTURES, "DEPOT.md"), join(root, "DEPOT.md"));
@@ -236,6 +236,34 @@ async function finishAll(ctx: Ctx, runs: RunRecord[]) {
 }
 
 describe("orchestrator", () => {
+  test("daily quota counts deposits of the Paris day and runs still heading to a deposit", async () => {
+    const ctx = await setup();
+    // ctx.clock : 29/11 13:00 à Paris. 23:30 UTC le 28/11 = 00:30 le 29/11 à Paris (compte), 22:30 UTC = 23:30 le 28/11 (ne compte pas).
+    const at = (utcMs: number, status: RunStatus) => ({ at: utcMs, status });
+    const afterMidnight = Date.UTC(2026, 10, 28, 23, 30);
+    const beforeMidnight = Date.UTC(2026, 10, 28, 22, 30);
+    await saveRun(ctx.runsDir, makeRun("today", "Q1", { status: "published", history: [at(afterMidnight, "deposited"), at(ctx.clock, "published")] }));
+    await saveRun(ctx.runsDir, makeRun("yesterday", "Q2", { status: "deposited", history: [at(beforeMidnight, "deposited")] }));
+    await saveRun(ctx.runsDir, makeRun("refused", "Q3", { status: "deposit_refused", history: [at(beforeMidnight, "deposit_refused")] }));
+    await saveRun(ctx.runsDir, makeRun("failed", "Q4", { status: "audit_failed", history: [at(ctx.clock, "audit_failed")] }));
+    const fresh = restart(ctx);
+    await fresh.reconcile();
+    expect(fresh.snapshot().quota).toEqual({ used: 2, limit: CONFIG.dailyDepositLimit });
+  });
+
+  test("draw and launch are refused once the daily quota is reached", async () => {
+    const ctx = await setup({ dailyDepositLimit: 1 });
+    ctx.nextDraw = drawResponse("T1", "Premier texte");
+    const first = (await ctx.orch.draw()) as { id: string };
+    ctx.nextDraw = drawResponse("T2", "Second texte");
+    const second = (await ctx.orch.draw()) as { id: string };
+    await ctx.orch.launch(first.id, AGENT);
+    expect(ctx.orch.snapshot().quota).toEqual({ used: 1, limit: 1 });
+    await expect(ctx.orch.launch(second.id, AGENT)).rejects.toThrow(/quota du jour atteint \(1\/1/);
+    await expect(ctx.orch.draw()).rejects.toBeInstanceOf(LaunchError);
+    expect(ctx.launched).toHaveLength(1);
+  });
+
   test("launch writes mission, depot row and run then starts the agent", async () => {
     const ctx = await setup();
     const run = await launchText(ctx, "T1", "Premier texte à vérifier");
